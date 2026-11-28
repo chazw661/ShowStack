@@ -8,7 +8,9 @@ built in planner/admin_ordering.py:
 * a row that folds under another carries data-sidebar-parent="<model>", the
   parent row's model name. The collapsible-groups script in base_site.html
   pairs rows on that and on the model-<name> class, never on the link text,
-  so renaming a model cannot break a group.
+  so renaming a model cannot break a group;
+* a row marked outside_admin (the Crews page, /crew/) is never the current
+  row: its URL is a substring of the admin Crew list's.
 {% endcomment %}
 
 {% if app_list %}
@@ -27,10 +29,10 @@ built in planner/admin_ordering.py:
         </thead>
         {% for model in app.models %}
           {% with model_name=model.object_name|lower %}
-            <tr class="model-{{ model_name }}{% if model.admin_url in request.path|urlencode %} current-model{% endif %}"{% if model.sidebar_parent %} data-sidebar-parent="{{ model.sidebar_parent }}"{% endif %}>
+            <tr class="model-{{ model_name }}{% if model.admin_url in request.path|urlencode and not model.outside_admin %} current-model{% endif %}"{% if model.sidebar_parent %} data-sidebar-parent="{{ model.sidebar_parent }}"{% endif %}>
               <th scope="row" id="{{ app.app_label }}-{{ model_name }}">
                 {% if model.admin_url %}
-                  <a href="{{ model.admin_url }}"{% if model.admin_url in request.path|urlencode %} aria-current="page"{% endif %}>{{ model.name }}</a>
+                  <a href="{{ model.admin_url }}"{% if model.admin_url in request.path|urlencode and not model.outside_admin %} aria-current="page"{% endif %}>{{ model.name }}</a>
                 {% else %}
                   {{ model.name }}
                 {% endif %}

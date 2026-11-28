@@ -32,7 +32,8 @@ SHOW = ['AudioChecklist', 'MultitrackSession']
 
 EXPECTED = {
     'superuser': [
-        ('Project', ['Project', 'Location', 'ProjectMember', 'Invitation', 'Crew']),
+        ('Project', ['Project', 'Location', 'ProjectMember', 'Invitation',
+                     'Crews', 'Crew']),
         ('System', SYSTEM),
         ('Comms', COMMS),
         ('Mics', MICS),
@@ -42,7 +43,7 @@ EXPECTED = {
         ('Admin', ['User', 'Group', 'UserProfile']),
     ],
     'owner': [
-        ('Project', ['Project', 'Location', 'ProjectMember', 'Invitation']),
+        ('Project', ['Project', 'Location', 'ProjectMember', 'Invitation', 'Crews']),
         ('System', SYSTEM),
         ('Comms', COMMS),
         ('Mics', MICS),
@@ -147,6 +148,8 @@ class SidebarContentsByRole(SidebarBase):
         self.assertEqual('Mic Planner', labels['ShowflowImport'])
         self.assertEqual('IP Address Manager', labels['IPAddressManager'])
         self.assertNotIn('ShowTemplate', labels)
+        self.assertEqual('Crews', labels['Crews'])
+        self.assertEqual('Crews (admin)', labels['Crew'])
 
     def test_the_amp_pdf_is_titled_like_the_sidebar_row(self):
         import io
@@ -168,6 +171,69 @@ class SidebarContentsByRole(SidebarBase):
         html = self.page('owner', reverse('planner:power_distribution_calculator')).content.decode()
         self.assertIn('<h2 class="panel-title">Power Plan Amps</h2>', html)
         self.assertNotIn('Amplifier Assignments', html)
+
+
+class CrewsRow(SidebarBase):
+    """Crews belong to a user. The row opens the owner's own rosters at
+    /crew/; the admin list stays a superuser page."""
+
+    def rows(self, role):
+        return {m['object_name']: m
+                for section in self.page(role).context['available_apps']
+                for m in section['models']}
+
+    def test_an_owner_in_no_group_gets_the_my_crew_page(self):
+        owner = self.users['owner']
+        self.assertFalse(owner.groups.exists())
+        rows = self.rows('owner')
+        self.assertEqual(reverse('crew_index'), rows['Crews']['admin_url'])
+        self.assertIsNone(rows['Crews']['add_url'])
+        self.assertNotIn('Crew', rows)
+        html = self.page('owner').content.decode()
+        self.assertIn('<a href="%s">Crews</a>' % reverse('crew_index'), html)
+        self.assertNotIn(reverse('admin:planner_crew_changelist'), html)
+        self.assertEqual(200, self.client.get(reverse('crew_index')).status_code)
+        self.assertEqual(
+            403, self.client.get(reverse('admin:planner_crew_changelist')).status_code)
+
+    def test_the_page_lists_only_the_owners_own_crews(self):
+        from planner.models import Crew
+        other = make_user('other_owner', 'paid')
+        Project.objects.create(name='Other show', owner=other)
+        Crew.objects.create(owner=self.users['owner'], name='House crew')
+        Crew.objects.create(owner=other, name='Their crew')
+        self.login(self.users['owner'])
+        html = self.client.get(reverse('crew_index')).content.decode()
+        self.assertIn('House crew', html)
+        self.assertNotIn('Their crew', html)
+
+    def test_no_row_for_someone_who_owns_no_project(self):
+        for role in ('editor', 'viewer'):
+            with self.subTest(role=role):
+                rows = self.rows(role)
+                self.assertNotIn('Crews', rows)
+                self.assertNotIn('Crew', rows)
+                self.assertNotIn('href="%s"' % reverse('crew_index'),
+                                 self.sidebar_html(role))
+
+    def test_an_editor_here_who_owns_a_project_elsewhere_gets_the_row(self):
+        Project.objects.create(name='Their own show', owner=self.users['editor'])
+        self.assertIn('Crews', self.rows('editor'))
+
+    def test_a_superuser_has_both_rows_named_apart(self):
+        rows = self.rows('superuser')
+        self.assertEqual(reverse('crew_index'), rows['Crews']['admin_url'])
+        self.assertEqual(reverse('admin:planner_crew_changelist'), rows['Crew']['admin_url'])
+
+    def test_the_page_row_is_not_current_on_the_admin_crew_list(self):
+        html = self.page('superuser', reverse('admin:planner_crew_changelist')).content.decode()
+        self.assertIn('<tr class="model-crew current-model">', html)
+        self.assertIn('<tr class="model-crews">', html)
+
+    def sidebar_html(self, role):
+        html = self.page(role).content.decode()
+        start = html.index('id="nav-sidebar"')
+        return html[start:html.index('</nav>', start)]
 
 
 class HiddenRowsKeepTheirPages(SidebarBase):
@@ -236,6 +302,7 @@ class EveryRegisteredModelIsPlaced(SidebarBase):
         registered = {model._meta.model_name for model in showstack_admin_site._registry
                       if model._meta.app_label in ('planner', 'accounts', 'auth')}
         pages = {page['object_name'].lower() for page in admin_ordering._pages()}
+        pages.add(admin_ordering._crews_page()['object_name'].lower())
         self.assertEqual(set(), in_sections & admin_ordering.NOT_IN_SIDEBAR)
         self.assertEqual(
             set(), registered - in_sections - admin_ordering.NOT_IN_SIDEBAR,
