@@ -233,7 +233,7 @@ class EveryHelpLinkLeadsToATopicTests(TestCase):
         'admin:planner_userprofile_changelist': 'superuser account admin',
         'admin:planner_projectmember_changelist': 'superuser view of memberships; crew use Project page',
         'admin:planner_invitation_changelist': 'superuser view; crew use Manage Invitations',
-        'admin:planner_crew_changelist': 'superuser view; crew use My Crew',
+        'admin:planner_crew_changelist': 'superuser view; owners use the Crews sidebar row (My Crew, /crew/)',
         'planner:populate_amp_models': 'superuser maintenance',
         # Hidden from the sidebar (admin_ordering.always_hidden) or scrapped.
         'admin:planner_ampmodel_changelist': 'hidden: amp model catalogue',

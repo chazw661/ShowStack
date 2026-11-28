@@ -26,7 +26,10 @@ original_get_app_list = showstack_admin_site.get_app_list
 # plus the pages in `_pages`. The key becomes the block's `app-<key>` class.
 SECTIONS = [
     ('project', 'Project', [
-        'project', 'location', 'projectmember', 'invitation', 'crew',
+        'project', 'location', 'projectmember', 'invitation',
+        # 'crews' is the My Crew page (/crew/), for anyone who owns a
+        # project; 'crew' is the admin list, which only superusers can open.
+        'crews', 'crew',
     ]),
     ('system', 'System', [
         'console', 'device', 'ipaddressmanager', 'systemprocessor',
@@ -98,6 +101,17 @@ def _pages():
     ]
 
 
+def _crews_page():
+    """The "Crews" row: the owner's own rosters at /crew/, not the admin
+    list. Crews belong to a user, not a project, and the page is outside the
+    admin, so the row is never the current one (`outside_admin`,
+    templates/admin/app_list.html)."""
+    return {'name': 'Crews', 'object_name': 'Crews',
+            'admin_url': reverse('crew_index'), 'add_url': None,
+            'view_only': True, 'perms': {'view': True},
+            'outside_admin': True}
+
+
 def ordered_get_app_list(request, app_label=None):
     app_list = original_get_app_list(request, app_label)
 
@@ -119,6 +133,17 @@ def ordered_get_app_list(request, app_label=None):
         # The pages are for every role that can open the project.
         for page in _pages():
             rows[page['object_name'].lower()] = page
+    # Same rule as Project Members and Invitations: superusers, and anyone
+    # who owns a project. Imported here: accounts.admin imports planner.admin.
+    from accounts.admin import _owner_team_access
+    if app_list and _owner_team_access(request):
+        page = _crews_page()
+        rows[page['object_name'].lower()] = page
+    crew_admin = rows.get('crew')
+    if crew_admin:
+        # Superusers only (model permissions nobody else holds): every
+        # owner's crews. Named apart from the row above.
+        crew_admin['name'] = 'Crews (admin)'
 
     plan = rows.get('powerdistributionplan')
     if plan:
