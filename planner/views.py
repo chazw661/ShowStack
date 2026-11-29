@@ -121,11 +121,13 @@ def console_detail(request, console_id):
 @login_required
 @require_POST
 def add_source_hardware_option(request):
-    from .models import SourceHardwareOption
+    from . import source_hardware
 
-    # Adding to the shared list: owner / editor of the current project.
-    # Renaming, reordering and deleting are superuser-only, in the admin (see
-    # SourceHardwareOptionAdmin; per-account lists are issue #124).
+    # Adding: owner / editor of the current project. The option goes on that
+    # project's owner's own list, never the global one (superusers manage
+    # that in the admin, SourceHardwareOptionAdmin). A label the account
+    # already sees under another spelling ("RUIO16" for "RUIO-16") is
+    # returned instead of added.
     if not _can_edit_current_project(request):
         return JsonResponse({'error': 'Read-only access.'}, status=403)
 
@@ -135,10 +137,7 @@ def add_source_hardware_option(request):
     if len(label) > 50:
         return JsonResponse({'error': 'Label must be 50 characters or fewer.'}, status=400)
 
-    option, created = SourceHardwareOption.objects.get_or_create(
-        label=label,
-        defaults={'sort_order': 9999},
-    )
+    option, created = source_hardware.add(label, source_hardware.account(request))
     return JsonResponse({'id': option.id, 'label': option.label, 'created': created})
 
 

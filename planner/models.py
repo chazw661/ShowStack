@@ -1226,13 +1226,28 @@ class ConsoleInput(models.Model):
 
 
 class SourceHardwareOption(models.Model):
-    label = models.CharField(max_length=50, unique=True)
+    # No owner = the global list, shown to every account and changed only by
+    # superusers. An owner = that account's own option, shown only on the
+    # shows that user owns. See planner/source_hardware.py.
+    owner = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.CASCADE,
+        related_name='source_hardware_options',
+        help_text="Leave blank for the global list every account sees.",
+    )
+    label = models.CharField(max_length=50)
     sort_order = models.PositiveIntegerField(default=100)
 
     class Meta:
         ordering = ['sort_order', 'label']
         verbose_name = "Source Hardware Option"
         verbose_name_plural = "Source Hardware Options"
+        constraints = [
+            models.UniqueConstraint(
+                fields=['owner', 'label'], name='source_hw_owner_label_uniq'),
+            models.UniqueConstraint(
+                fields=['label'], condition=models.Q(owner__isnull=True),
+                name='source_hw_global_label_uniq'),
+        ]
 
     def __str__(self):
         return self.label

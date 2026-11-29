@@ -941,7 +941,7 @@ class ConsoleInputInline(ProjectRoleInlineMixin, PatchColumnMixin, admin.Tabular
 
     def get_formset(self, request, obj=None, **kwargs):
         formset = super().get_formset(request, obj, **kwargs)
-        from planner.models import SourceHardwareOption
+        from planner import source_hardware
         from planner.views import _can_edit_current_project
         can_add = _can_edit_current_project(request)
 
@@ -949,9 +949,9 @@ class ConsoleInputInline(ProjectRoleInlineMixin, PatchColumnMixin, admin.Tabular
             def __init__(self, *args, **kwargs):
                 super().__init__(*args, **kwargs)
 
-                source_hardware_options = list(
-                    SourceHardwareOption.objects.values_list('label', flat=True)
-                )
+                # The global list, then the project owner's own options.
+                source_hardware_options = source_hardware.labels(
+                    source_hardware.account(request))
                 base_choices = [(o, o) for o in source_hardware_options]
 
                 for form in self.forms:
@@ -965,8 +965,8 @@ class ConsoleInputInline(ProjectRoleInlineMixin, PatchColumnMixin, admin.Tabular
                         choices = list(base_choices)
                         if current and current not in source_hardware_options:
                             choices.append((current, current))
-                        # "+ Add new…" adds to the shared list: owner / editor
-                        # of the current project (SourceHardwareOptionAdmin).
+                        # "+ Add new…" adds to the project owner's own list:
+                        # owner / editor of the current project.
                         form.fields[hw_field].choices = (
                             [('', '---------')]
                             + choices
@@ -8191,11 +8191,12 @@ from planner.admin_site import showstack_admin_site
 
 
 # Where an option added by a non-superuser lands: the end of the list.
-ADDED_SOURCE_HARDWARE_ORDER = 9999
+from planner import source_hardware
+ADDED_SOURCE_HARDWARE_ORDER = source_hardware.ADDED_ORDER
 
 
 class SourceHardwareOptionAdmin(BaseAdmin):
-    list_display = ['label', 'sort_order']
+    list_display = ['label', 'sort_order', 'owner_name']
     list_editable = ['sort_order']
     search_fields = ['label']
     ordering = ['sort_order', 'label']
@@ -8203,17 +8204,48 @@ class SourceHardwareOptionAdmin(BaseAdmin):
     class Media:
         js = ['admin/js/source_hardware_back_button.js']
 
-    # One list shared by every account (no project or owner). Owning or
-    # editing ANY show used to grant every write, so one customer could rename
-    # or delete another's options. Now:
-    #   * read: everyone with admin access;
-    #   * add: an owner or editor of the CURRENT project (the console page's
-    #     "+ Add new…", views.add_source_hardware_option, and here) -- a new
-    #     option goes to the end of the list;
-    #   * rename, reorder, delete: superusers only.
+    # Two kinds of row (planner/source_hardware.py): global (no owner), which
+    # every account sees, and an account's own, seen only on the shows that
+    # user owns. "The account" is the CURRENT project's owner.
+    #   * read: the global rows and the current account's own;
+    #   * add: an owner or editor of the current project, always to that
+    #     account's own list (here and the console page's "+ Add new…");
+    #   * rename, delete: the same people, the account's own rows only;
+    #   * global rows, reordering, and moving a row between an account and
+    #     the global list (the Owner field, blank = global): superusers only.
     # Inputs store the label as text (ConsoleInput.source_hardware is a
     # CharField, no FK), so none of this ever changes an existing show.
-    # Per-account lists: issue #124.
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request).select_related('owner')
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(source_hardware.visible(source_hardware.account(request)))
+
+    # A non-superuser only ever sees global rows and the current account's.
+    @admin.display(description='List')
+    def whose(self, obj):
+        return 'Shared' if obj.owner_id is None else 'This account'
+
+    @admin.display(description='List', ordering='owner__username')
+    def owner_name(self, obj):
+        return 'Shared' if obj.owner_id is None else obj.owner.get_username()
+
+    def get_list_display(self, request):
+        if request.user.is_superuser:
+            return ['label', 'sort_order', 'owner_name']
+        return ['label', 'whose']
+
+    def get_list_filter(self, request):
+        if request.user.is_superuser:
+            return [('owner', admin.RelatedOnlyFieldListFilter)]
+        return []
+
+    def _own_row(self, request, obj):
+        from planner.views import _can_edit_current_project
+        owner = source_hardware.account(request)
+        return (obj is not None and owner is not None and obj.owner_id == owner.pk
+                and _can_edit_current_project(request))
 
     def has_module_permission(self, request):
         return request.user.is_authenticated
@@ -8225,18 +8257,40 @@ class SourceHardwareOptionAdmin(BaseAdmin):
         from planner.views import _can_edit_current_project
         return _can_edit_current_project(request)
 
+    # obj=None is the changelist (inline reordering, "delete selected"):
+    # superusers only.
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return request.user.is_superuser or self._own_row(request, obj)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return request.user.is_superuser or self._own_row(request, obj)
 
     def get_fields(self, request, obj=None):
-        # Choosing a position is reordering: superusers only.
-        return ['label', 'sort_order'] if request.user.is_superuser else ['label']
+        # Choosing a position or a list is superusers only.
+        if request.user.is_superuser:
+            return ['label', 'sort_order', 'owner']
+        return ['label']
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if request.user.is_superuser:
+            return form     # the model's constraints cover it: owner is on the form
+        owner = source_hardware.account(request)
+
+        class AccountForm(form):
+            def clean_label(self):
+                label = (self.cleaned_data.get('label') or '').strip()
+                hit = source_hardware.match(label, owner, exclude=self.instance.pk)
+                if hit is not None:
+                    raise forms.ValidationError(
+                        'Already in the list as "%(label)s".', params={'label': hit.label})
+                return label
+
+        return AccountForm
 
     def save_model(self, request, obj, form, change):
         if not change and not request.user.is_superuser:
+            obj.owner = source_hardware.account(request)
             obj.sort_order = ADDED_SOURCE_HARDWARE_ORDER
         super().save_model(request, obj, form, change)
 
