@@ -2,7 +2,8 @@
 
 A stock is a config entry, not code. Every layout dimension is derived from
 the label size (planner.utils.labels.layout), so adding a size means adding
-an entry to STOCKS and nothing else.
+an entry to STOCKS and nothing else. The print page offers every entry and
+remembers the choice per browser; DEFAULT_STOCK is what a first visit gets.
 
 All dimensions are exact Fractions in PDF points (1/72"). The manufacturer
 quotes OL3016LP's vertical pitch as 17/6" -- 2.8333...", which no decimal
@@ -86,10 +87,25 @@ class LabelStock:
     # Where to buy this stock; blank hides the order link and the PDF line.
     supplier: str = ''
     order_url: str = ''
+    # The tallest a client logo prints. A label shorter than it is wide has
+    # less height to give the logo before the names run out of room.
+    logo_max_mm: int = 18
 
     @property
     def count(self):
         return self.cols * self.rows
+
+    @property
+    def size_text(self):
+        """The label's size as the box says it: 2" × 1.5", width first."""
+        return '{}" \u00d7 {}"'.format(_inches_text(self.label_w), _inches_text(self.label_h))
+
+    @property
+    def summary(self):
+        """Part number · size · labels per sheet: what a person checks
+        against the box before printing. On the print page beside the
+        Download button, in the PDF's title and in its footer."""
+        return '{} \u00b7 {} \u00b7 {} per sheet'.format(self.part, self.size_text, self.count)
 
     @property
     def margin_right(self):
@@ -112,6 +128,11 @@ class LabelStock:
         return Rect(x, top - self.label_h, self.label_w, self.label_h)
 
 
+def _inches_text(points):
+    """Points as inches the way a label box prints them: 2, 1.5, 0.75."""
+    return '{:.3f}'.format(float(points / POINTS_PER_INCH)).rstrip('0').rstrip('.')
+
+
 def _exact(value):
     # A float offset like 0.1 is not 1/10 in binary; go through its shortest
     # decimal spelling so 0.1 mm means exactly 0.1 mm.
@@ -120,7 +141,28 @@ def _exact(value):
     return Fraction(value)
 
 
+# In the order the print page's picker lists them.
 STOCKS = {
+    'OL1502WJ': LabelStock(
+        part='OL1502WJ',
+        description='OnlineLabels OL1502WJ: 2" x 1.5", 18 per sheet',
+        page_w=inches('8.5'),
+        page_h=inches(11),
+        label_w=inches(2),
+        label_h=inches('1.5'),
+        corner_r=inches(0),
+        margin_left=inches('0.9'),
+        margin_top=inches('0.5'),
+        pitch_x=inches('2.35'),
+        pitch_y=inches('1.7'),
+        cols=3,
+        rows=6,
+        supplier='OnlineLabels',
+        order_url='https://www.onlinelabels.com/products/ol1502wj',
+        # Half an inch shorter than OL3016LP: an 18 mm logo leaves a
+        # two-line name nowhere to go. 10 mm keeps every two-line name whole.
+        logo_max_mm=10,
+    ),
     'OL3016LP': LabelStock(
         part='OL3016LP',
         description='OnlineLabels OL3016LP: 2" x 2" square, weatherproof laser, 12 per sheet',
@@ -140,7 +182,7 @@ STOCKS = {
     ),
 }
 
-DEFAULT_STOCK = 'OL3016LP'
+DEFAULT_STOCK = 'OL1502WJ'
 
 
 def order_link_text(stock):

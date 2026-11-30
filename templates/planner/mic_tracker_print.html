@@ -27,6 +27,12 @@
     .mtp-sub { font-size: 11px; color: var(--text-dim); }
     .mtp-header-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     #mtp-root a.mtp-order { color: var(--accent-blue); margin-left: 6px; white-space: nowrap; }
+    .mtp-stock-chip {
+        padding: 7px 10px; border: 1px solid var(--accent-amber); border-radius: 4px;
+        font-size: 12px; font-weight: 700; color: var(--text-primary); white-space: nowrap;
+    }
+    .mtp-stock-chip small { display: block; font-size: 9px; font-weight: 800; letter-spacing: 0.10em; text-transform: uppercase; color: var(--text-dim); }
+    .mtp-group select#mtp-stock { max-width: 100%; }
     #mtp-root a.mtp-btn, #mtp-root a.mtp-btn:link, #mtp-root a.mtp-btn:visited, #mtp-root button.mtp-btn {
         display: inline-block; padding: 8px 14px; cursor: pointer;
         background: var(--bg-raised); color: var(--text-primary) !important;
@@ -94,6 +100,7 @@
      data-alignment-url="{% url 'planner:mic_labels_alignment_pdf' %}"
      data-summary-url="{% url 'planner:mic_labels_summary' %}"
      data-stock="{{ stock.part }}"
+     data-default-stock="{{ default_stock }}"
      data-offset-limit="{{ offset_limit }}">
     <div class="mtp-header">
         <div>
@@ -104,15 +111,16 @@
         <div class="mtp-header-actions">
             <a class="mtp-btn" href="{% url 'planner:mic_tracker' %}">← Mic Tracker</a>
             <a class="mtp-btn" id="mtp-alignment" href="#" target="_blank" rel="noopener">Print alignment page</a>
+            <span class="mtp-stock-chip" id="mtp-stock-chip"><small>Prints on</small>{{ stock.summary }}</span>
             <a class="mtp-btn primary" id="mtp-download" href="#">↓ Download PDF</a>
             {% tutorial_button 'labels' quiet=True %}
         </div>
     </div>
 
     <div class="mtp-warning">
-        <strong>Print at 100% / “Actual size”</strong> — not “Fit to page”, which shrinks
-        everything off the labels. Print the alignment page first on plain paper and check
-        that both bars measure exactly 100&nbsp;mm.
+        <strong>Print at Actual Size</strong> (100%) — not “Fit to page”, which shrinks
+        everything off the labels. Print the {{ stock.part }} alignment page first on plain
+        paper, check that both bars measure exactly 100&nbsp;mm and hold it against a label sheet.
     </div>
 
     <div class="mtp-brand" id="mtp-brand">
@@ -125,6 +133,14 @@
     <div class="mtp-layout">
         <form class="mtp-panel" id="mtp-form" onsubmit="return false;">
             <div class="mtp-group">
+                <h3>Label stock</h3>
+                <label><select id="mtp-stock" name="stock" aria-label="Label stock" autocomplete="off">
+                    {% for s in stocks %}<option value="{{ s.part }}"{% if s.part == stock.part %} selected{% endif %}>{{ s.summary }}</option>{% endfor %}
+                </select></label>
+                <p class="mtp-note">Match the part number on the label box. Remembered in this browser.</p>
+            </div>
+
+            <div class="mtp-group">
                 <h3>Sessions</h3>
                 {% if days %}
                 <label class="mtp-all"><input type="checkbox" id="mtp-all-sessions"> Select all sessions</label>
@@ -132,7 +148,7 @@
                 <fieldset class="mtp-day">
                     <label class="mtp-day-all"><input type="checkbox" data-day-all="{{ day.id }}"> {{ day }}</label>
                     {% for session in day.sessions.all %}
-                    <label class="mtp-session"><input type="checkbox" name="sessions" value="{{ session.id }}" data-day="{{ day.id }}"{% if session.id == selected_session %} checked{% endif %}> {{ session.name }}{% if session.start_time %} · {{ session.start_time|time:"g:i A" }}{% endif %}</label>
+                    <label class="mtp-session"><input type="checkbox" name="sessions" value="{{ session.id }}" data-day="{{ day.id }}"{% if session.id in selected_sessions %} checked{% endif %}> {{ session.name }}{% if session.start_time %} · {{ session.start_time|time:"g:i A" }}{% endif %}</label>
                     {% empty %}
                     <p class="mtp-note mtp-session">No sessions on this day.</p>
                     {% endfor %}
@@ -151,6 +167,7 @@
                     Running order — one label per pack, presenters in order
                 </label>
                 {% if not running_available %}<p class="mtp-note">{{ running_reason }}</p>{% endif %}
+                {% if running_no_logo %}<p class="mtp-note" id="mtp-running-no-logo">Running order prints without the logo on {{ stock.part }}: at {{ stock.size_text }} the logo would leave room for too few names. Single name labels keep it.</p>{% endif %}
             </div>
 
             <div class="mtp-group">
@@ -194,7 +211,34 @@
     var summary = document.getElementById('mtp-summary');
     var limit = parseFloat(root.dataset.offsetLimit);
     var storageKey = 'showstack.labelCal.' + root.dataset.stock;
+    var stockKey = 'showstack.labelStock';
+    var stockSelect = document.getElementById('mtp-stock');
     var start = 1;
+
+    // The stock decides the grid, the logo size and what fits, all worked
+    // out on the server: a different stock is a reload with ?stock=, keeping
+    // the ticked sessions. The choice belongs to this browser (it is the
+    // sheets in this printer), so it is remembered here like calibration.
+    function knownStock(part) {
+        return Array.prototype.some.call(stockSelect.options, function (o) { return o.value === part; });
+    }
+    function loadStock(part) {
+        var p = new URLSearchParams(window.location.search);
+        p.set('stock', part);
+        p.delete('session');
+        var ticked = selectedSessions();
+        if (ticked.length) p.set('sessions', ticked.join(',')); else p.delete('sessions');
+        window.location.replace(window.location.pathname + '?' + p.toString());
+    }
+    try {
+        if (!new URLSearchParams(window.location.search).has('stock')) {
+            var remembered = window.localStorage.getItem(stockKey);
+            if (remembered && remembered !== root.dataset.stock && knownStock(remembered)) {
+                loadStock(remembered);
+                return;
+            }
+        }
+    } catch (e) {}
 
     function clamp(v) {
         v = parseFloat(v);
@@ -319,6 +363,12 @@
     });
 
     form.addEventListener('change', function (e) {
+        if (e.target === stockSelect) {
+            if (!knownStock(stockSelect.value)) return;
+            try { window.localStorage.setItem(stockKey, stockSelect.value); } catch (err) {}
+            loadStock(stockSelect.value);
+            return;
+        }
         if (e.target.id === 'mtp-all-sessions' || e.target.dataset.dayAll) {
             var on = e.target.checked;
             sessionBoxes(e.target.dataset.dayAll).forEach(function (b) { b.checked = on; });

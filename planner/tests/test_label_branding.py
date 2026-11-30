@@ -272,6 +272,11 @@ class AccentColourTests(SimpleTestCase):
         pdf = render_labels_pdf([layout], OL, Options(color=color, brand=brand))
         (_, stream), = page_streams(pdf)
         fills = text_fills(stream)
+        # The page footer (which stock the sheet is for) is not on a label:
+        # black toner, whatever the brand.
+        footer = [text for text in fills if 'per sheet' in text]
+        self.assertEqual(len(footer), 1)
+        self.assertEqual(fills.pop(footer[0]), ('k', 0, 0, 0, 1))
         for text in ('1/2', 'RF 02', 'Ann Lee', 'Bob Ray'):
             self.assertIn(text, fills)
         return fills
@@ -1009,7 +1014,8 @@ class BrandingViewTests(TestCase):
         self.save()
         self.upload(kind='on_dark', data=image_bytes(200, 150))
         self.login(self.viewer)
-        url = reverse('planner:mic_labels_summary') + f'?sessions={session.pk}&mode=running'
+        url = (reverse('planner:mic_labels_summary')
+               + f'?sessions={session.pk}&mode=running&stock=OL3016LP')
         self.assertEqual(self.client.get(url).json()['labels'], 2)
         self.assertEqual(self.client.get(url + '&logo=0').json()['labels'], 1)
         self.assertEqual(self.client.get(url + '&logo=1').json()['labels'], 2)

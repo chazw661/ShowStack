@@ -28,6 +28,11 @@ else. Running order, at the 11 pt floor, one session / every name a new
 session: under an 18 mm logo 4 / 3, with or without corner bars; with no
 logo 8 / 7, or 8 / 6 with corner bars.
 
+A stock that is shorter than it is wide (OL1502WJ, 2" x 1.5") keeps every
+width above and loses only height: its logo stops at LabelStock.logo_max_mm
+(10 mm), and its running order prints without the logo (running_frame),
+4 names a label at the floor.
+
 Text is stacked with the font's real ascent and descent, so a line's box --
 what the tests check against the safe zone and the text box -- holds stacked
 Vietnamese diacritics too.
@@ -37,7 +42,7 @@ floats; the renderer translates them onto the sheet.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from planner.utils.labels import fonts
 from planner.utils.labels.data import pack_label
@@ -92,7 +97,9 @@ BAR_SLANT = 0.75
 # safe zone, centred, LOGO_HEIGHT tall when the full width allows. A wider
 # one shrinks to fit the width, but never below LOGO_MIN_HEIGHT -- a logo
 # that would have to go smaller falls back to the mark, then to no logo at
-# all. 18 mm still leaves RUNNING_MIN_NAMES in the worst case.
+# all. 18 mm still leaves RUNNING_MIN_NAMES in the worst case on a square
+# label. A stock sets its own maximum (LabelStock.logo_max_mm, in
+# Geometry.logo_max): LOGO_HEIGHT is the 2" square's.
 LOGO_HEIGHT = float(mm(18))
 LOGO_MIN_HEIGHT = float(mm(8))
 
@@ -116,6 +123,7 @@ class Geometry:
     rf: float               # "RF 07"
     names_gap: float        # logo bottom to the top of the names
     baseline: float         # the RF strip's
+    logo_max: float = LOGO_HEIGHT   # the tallest a logo prints on this stock
 
 
 @dataclass(frozen=True)
@@ -150,6 +158,7 @@ def geometry(stock, footer=0.0):
         size=s, corner_r=float(stock.corner_r), label=label, safe=safe, text=text, strip=strip,
         single_name_max=max(SINGLE_NAME_FLOOR, 16 / 144 * s),
         small=small, rf=rf, names_gap=0.03 * s, baseline=baseline,
+        logo_max=float(mm(stock.logo_max_mm)),
     )
 
 
@@ -356,13 +365,13 @@ def _rf_strip(g, frame, pack, part=None, day='', date=''):
     return runs
 
 
-def logo_height(aspect, room):
+def logo_height(aspect, room, maximum=LOGO_HEIGHT):
     """How tall a logo of ``aspect`` prints in ``room`` points of width:
-    LOGO_HEIGHT if it fits, else as tall as the width allows; None below
-    LOGO_MIN_HEIGHT."""
+    ``maximum`` (the stock's) if it fits, else as tall as the width allows;
+    None below LOGO_MIN_HEIGHT."""
     if aspect <= 0 or room <= 0:
         return None
-    height = min(LOGO_HEIGHT, room / aspect)
+    height = min(maximum, room / aspect)
     return height if height >= LOGO_MIN_HEIGHT - 1e-9 else None
 
 
@@ -372,7 +381,7 @@ def header(g, pack, part=None, day='', frame=PLAIN, date=''):
     its full width."""
     runs = tuple(_rf_strip(g, frame, pack, part, day, date))
     for kind, aspect in frame.logos:
-        h = logo_height(aspect, g.safe.w)
+        h = logo_height(aspect, g.safe.w, g.logo_max)
         if h:
             w = h * aspect
             return Header(runs, (kind, Rect(g.safe.x + (g.safe.w - w) / 2, g.safe.top - h, w, h)))
@@ -409,8 +418,8 @@ def max_logo_aspect(stock, part=False, height=LOGO_MIN_HEIGHT):
 
 def printed_logo_height(stock, aspect, part=False):
     """How tall a logo of ``aspect`` prints; None if it cannot."""
-    _, room = header_logo_room(stock, part)
-    return logo_height(aspect, room)
+    g, room = header_logo_room(stock, part)
+    return logo_height(aspect, room, g.logo_max)
 
 
 # ---------------------------------------------------------------- single name
@@ -431,10 +440,16 @@ def layout_single(item, stock, frame=PLAIN):
             chosen = (size, lines, truncated, height)
             break
     if chosen is None:
+        # At the floor the name takes what it is given: two lines, or one
+        # with an ellipsis where the box is too short for two. It is never
+        # drawn over the logo or the RF strip.
         size = SINGLE_NAME_FLOOR
-        lines, truncated = wrap(item.name, fonts.BOLD, size, box.w)
-        chosen = (size, lines, truncated,
-                  _stack_height([(fonts.BOLD, size, size * NAME_LEADING)] * len(lines)))
+        for max_lines in (2, 1):
+            lines, truncated = wrap(item.name, fonts.BOLD, size, box.w, max_lines=max_lines)
+            height = _stack_height([(fonts.BOLD, size, size * NAME_LEADING)] * len(lines))
+            if height <= box.h + 1e-6:
+                break
+        chosen = (size, lines, truncated, height)
     size, lines, truncated, height = chosen
     y = box.y + (box.h + height) / 2 - fonts.ascent(fonts.BOLD, size)
     for line in lines:
@@ -580,16 +595,32 @@ def running_order_capacity(stock, frame=PLAIN):
     when the frame has any, and every name opens a new session, so each
     brings a divider."""
     g = geometry(stock, frame.footer)
-    height = g.text.h - (LOGO_HEIGHT + g.names_gap if frame.logos else 0)
+    height = g.text.h - (g.logo_max + g.names_gap if frame.logos else 0)
     k = 0
     while _rows_fit([Row('Name', divider=True)] * (k + 1), g, RUNNING_NAME_FLOOR, height):
         k += 1
     return k
 
 
+def running_frame(stock, frame=PLAIN):
+    """The frame a running order is laid out in. Where the logo would leave
+    room for fewer than RUNNING_MIN_NAMES and the label holds that many
+    without it, the running order prints without the logo: colours and
+    corner bars stay. Single-name labels keep the logo either way."""
+    if frame.logos and running_order_capacity(stock, frame) < RUNNING_MIN_NAMES:
+        bare = replace(frame, logos=())
+        if running_order_capacity(stock, bare) >= RUNNING_MIN_NAMES:
+            return bare
+    return frame
+
+
+def running_drops_logo(stock, frame=PLAIN):
+    return bool(frame.logos) and not running_frame(stock, frame).logos
+
+
 def running_order_available(stock, frame=PLAIN):
     """(available, reason). Reason is shown on the print page."""
-    capacity = running_order_capacity(stock, frame)
+    capacity = running_order_capacity(stock, running_frame(stock, frame))
     if capacity >= RUNNING_MIN_NAMES:
         return True, ''
     return False, ('Running order needs room for {} names at {} pt; a {} label '
