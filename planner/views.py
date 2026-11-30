@@ -3872,7 +3872,12 @@ def amp_channel_inline_update(request, channel_id):
         # PR 2b-2: text that is exactly one datalist entry links the input
         # to that output; anything else unlinks it.
         linked = amp_sources.link_from_text(channel, field)
-        return JsonResponse({'success': True, 'linked': value if linked else ''})
+        # Issue #240: an entry typed by hand can be an output of another
+        # type. It links all the same; the page says so at once.
+        from planner.connections import port_types
+        wrong = port_types.for_connection(linked)
+        return JsonResponse({'success': True, 'linked': value if linked else '',
+                             'mismatch': wrong.input_note if wrong else ''})
     return JsonResponse({'success': True})
 
 

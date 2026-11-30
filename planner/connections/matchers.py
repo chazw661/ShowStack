@@ -169,6 +169,7 @@ class Port:
     number: int | None = None
     pk: int = 0
     in_use: bool = True       # processor output: a label or an assigned bus; I/O output: a name
+    port_type: str = ''       # I/O ports: 'analog' / 'aes' / 'avb'; '' = not set (issue #240)
 
 
 @dataclass
@@ -329,10 +330,10 @@ class ProjectIndex:
                              'console_input__dante_number',
                              'console_input_b_id', 'console_input_b__console_id',
                              'console_input_b__input_ch', 'console_input_b__dante_number',
-                             'console_input_b__source_b', 'device__kind'))
+                             'console_input_b__source_b', 'device__kind', 'port_type'))
         position = defaultdict(int)
         for (pk, device_id, name, ci_pk, console_id, input_ch, dante,
-             b_pk, b_console, b_ch, b_dante, source_b, device_kind) in rows:
+             b_pk, b_console, b_ch, b_dante, source_b, device_kind, port_type) in rows:
             position[device_id] += 1
             if device_kind == Device.COMM:
                 # A comm device's Dante In: an end of its comms links only --
@@ -345,7 +346,7 @@ class ProjectIndex:
             port = self._port(Port(ep.port_ref('deviceinput', pk),
                                    ep.node_id(ep.DEVICE, device_id),
                                    ep.io_input_label(position[device_id]),
-                                   (name or '').strip(), pk=pk))
+                                   (name or '').strip(), pk=pk, port_type=port_type or ''))
             channel = None
             # A link into a template console or another project draws nothing.
             if ci_pk and ep.node_id(ep.CONSOLE, console_id) in self.nodes:
@@ -366,9 +367,9 @@ class ProjectIndex:
                 .filter(device__project_id=pid, output_number__isnull=False)
                 .order_by('device_id', 'output_number', 'pk')
                 .values_list('pk', 'device_id', 'signal_name', 'content_type_id', 'object_id',
-                             'device__kind'))
+                             'device__kind', 'port_type'))
         position = defaultdict(int)
-        for pk, device_id, name, ct_id, obj_id, device_kind in rows:
+        for pk, device_id, name, ct_id, obj_id, device_kind, port_type in rows:
             position[device_id] += 1
             if device_kind == Device.COMM:
                 self._port(Port(ep.port_ref('deviceoutput', pk),
@@ -380,7 +381,8 @@ class ProjectIndex:
                                    ep.node_id(ep.DEVICE, device_id),
                                    ep.io_output_label(position[device_id]),
                                    (name or '').strip(), number=position[device_id], pk=pk,
-                                   in_use=bool((name or '').strip())))
+                                   in_use=bool((name or '').strip()),
+                                   port_type=port_type or ''))
             bus = ''
             if ct_id in bus_cts and obj_id:
                 ref = ep.port_ref(bus_cts[ct_id], obj_id)

@@ -435,6 +435,17 @@ TOPICS = (
         keywords=('outputs', 'aux', 'matrix', 'wedge', 'stage box', 'label', 'link',),
     ),
     Topic(
+        slug='io-port-types',
+        title='Set port types: Analog, AES or AVB',
+        section='Consoles & I/O',
+        summary='Type a device\'s ports so an AES input is only offered AES outputs.',
+        pages=(
+            'admin:planner_device_changelist',
+        ),
+        keywords=('port type', 'analog', 'analogue', 'aes', 'avb', 'jack', 'rio3224', 'rio1608',
+                  'layout', 'mismatch', 'warning', 'not listed', 'range',),
+    ),
+    Topic(
         slug='comm-device-add',
         title='Add a comm device',
         section='Consoles & I/O',

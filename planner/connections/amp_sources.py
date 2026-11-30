@@ -8,7 +8,10 @@ can feed it, one entry per output, unique because it names the device:
   Analog   processor analogue + I/O        "Fill · SR P1 Analog 2", "Stage Box Out 4"
 
 Saving text that is exactly one entry links the input (a ``Connection``);
-anything else links nothing and removes a link the input had. No fuzzy
+anything else links nothing and removes a link the input had. An I/O output
+with a port type set (issue #240) is listed only for the input of its type,
+ahead of the outputs with none (``sources.offered``); typed by hand, its
+entry still links to either, and the wiring diagram warns. No fuzzy
 matching. Two outputs that would read the same (two processors of one name)
 are lengthened with their location, then their IP (``sources.disambiguate``),
 so both stay pickable. The text is a copy: when a linked output, its
@@ -59,16 +62,16 @@ def io_sources(project, fields):
             .filter(device__project=project, device__kind='io', output_number__isnull=False)
             .order_by('device_id', 'output_number', 'pk')
             .values_list('pk', 'device_id', 'device__name', 'signal_name',
-                         'device__location__name', 'device__primary_ip_address'))
+                         'device__location__name', 'device__primary_ip_address', 'port_type'))
     out = []
     position = defaultdict(int)
-    for pk, device_id, name, signal, location, ip in rows:
+    for pk, device_id, name, signal, location, ip, port_type in rows:
         position[device_id] += 1
         text = io_entry(name, position[device_id], signal)
         for field in fields:
             out.append(((name.casefold(), name, device_id, position[device_id], pk),
                         Source('deviceoutput', pk, field, text, name, ('device', device_id),
-                               location or '', ip or '')))
+                               location or '', ip or '', port_type=port_type or '')))
     return out
 
 
@@ -89,7 +92,8 @@ def all_sources(project):
             if field:
                 out.append(((0, name.casefold(), name, FIELDS.index(field), number, pk),
                             Source(prefix, pk, field, processor_entry(field, name, number, label),
-                                   name, ('processor', proc_id), location or '', ip or '')))
+                                   name, ('processor', proc_id), location or '', ip or '',
+                                   port_type=FIELD_TRANSPORT[field])))
     out += [((1,) + key, source) for key, source in io_sources(project, ('aes_input', 'analog_input'))]
     out.sort(key=lambda item: item[0])
     return S.disambiguate([source for _, source in out])
@@ -109,8 +113,11 @@ def picker(project, sources=None):
 
 def listing(sources):
     """{field: [entry text]} for the rack view's datalists: every entry once,
-    duplicates included (they link nothing, but nothing vanishes)."""
-    return {field: [s.text for s in S.listing(sources, field, _max_length(field))]
+    duplicates included (they link nothing, but nothing vanishes). An AES or
+    Analog field lists the outputs of its own type, then those with no type
+    set; an I/O output of another type is not listed (``sources.offered``)."""
+    return {field: [s.text for s in S.offered(S.listing(sources, field, _max_length(field)),
+                                              FIELD_TRANSPORT[field])]
             for field in FIELDS}
 
 

@@ -244,7 +244,8 @@ class SaveRuleTests(_Client, TestCase):
 
     def test_selecting_an_entry_links_the_input(self):
         r = self.save(self.ch1, 'avb_stream', 'AVB 3 - L Main (SL P1)')
-        self.assertEqual(r.json(), {'success': True, 'linked': 'AVB 3 - L Main (SL P1)'})
+        self.assertEqual(r.json(), {'success': True, 'linked': 'AVB 3 - L Main (SL P1)',
+                                    'mismatch': ''})
         [row] = self.links(self.ch1)
         self.assertEqual((row.from_obj, row.transport, row.project), (self.avb3, 'avb', self.project))
         r = self.save(self.ch1, 'analog_input', 'CENTER · Stage Box Out 1')
@@ -261,7 +262,7 @@ class SaveRuleTests(_Client, TestCase):
     def test_editing_away_unlinks_and_keeps_what_was_typed(self):
         self.save(self.ch1, 'avb_stream', 'AVB 3 - L Main (SL P1)')
         r = self.save(self.ch1, 'avb_stream', 'AVB 3 - L Main')
-        self.assertEqual(r.json(), {'success': True, 'linked': ''})
+        self.assertEqual(r.json(), {'success': True, 'linked': '', 'mismatch': ''})
         self.assertFalse(self.links(self.ch1).exists())
         self.ch1.refresh_from_db()
         self.assertEqual(self.ch1.avb_stream, 'AVB 3 - L Main')

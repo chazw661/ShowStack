@@ -36,7 +36,8 @@ from django.db import transaction
 
 from planner.connections import sources as S
 from planner.connections.sources import Source
-from planner.models import CommPort, Connection, Device, DeviceInput, DeviceOutput
+from planner.models import (PORT_TYPE_NAMES, CommPort, Connection, Device, DeviceInput,
+                            DeviceOutput)
 
 DIN, DOUT, SEND, RECV = 'din', 'dout', 'send', 'recv'
 FIELDS = (DIN, DOUT, SEND, RECV)
@@ -59,16 +60,17 @@ def network_differs(a, b):
 # -- ports ---------------------------------------------------------------------
 
 def _numbered(model, number_field, **filters):
-    """[(pk, device id, position, signal name)]: ports numbered by position
-    on their device, as its page and the wiring diagram number them."""
+    """[(pk, device id, position, signal name, port type)]: ports numbered
+    by position on their device, as its page and the wiring diagram number
+    them."""
     rows = (model.objects.filter(**filters, **{f'{number_field}__isnull': False})
             .order_by('device_id', number_field, 'pk')
-            .values_list('pk', 'device_id', 'signal_name'))
+            .values_list('pk', 'device_id', 'signal_name', 'port_type'))
     position = defaultdict(int)
     out = []
-    for pk, device_id, name in rows:
+    for pk, device_id, name, port_type in rows:
         position[device_id] += 1
-        out.append((pk, device_id, position[device_id], (name or '').strip()))
+        out.append((pk, device_id, position[device_id], (name or '').strip(), port_type or ''))
     return out
 
 
@@ -112,7 +114,7 @@ def all_sources(device):
     out = []
 
     def add(fields, model_name, rows, word):
-        for pk, device_id, position, signal in rows:
+        for pk, device_id, position, signal, port_type in rows:
             other = others.get(device_id)
             if other is None:
                 continue
@@ -132,7 +134,9 @@ def all_sources(device):
                             Source(model_name, pk, f, text, other.name, ('device', device_id),
                                    other.location.name if other.location_id else '',
                                    other.primary_ip_address or '',
-                                   network=other.dante_network.strip() if far else '')))
+                                   network=other.dante_network.strip() if far else '',
+                                   # Only an I/O device's jack has a type.
+                                   port_type='' if other.kind == Device.COMM else port_type)))
 
     pid = device.project_id
     inputs = _numbered(DeviceInput, 'input_number', device__project_id=pid)
@@ -156,8 +160,15 @@ def picker(sources):
 
 
 def listing(sources):
-    """{field: [entry text]} for the page's datalists."""
-    return {f: [s.text for s in S.listing(sources, f, 10 ** 6)] for f in FIELDS}
+    """{field: [entry text]} for the page's datalists. A 4-wire port is an
+    analog jack (issue #240): its send and receive lists hold the I/O ports
+    typed Analog, then those with no type set, and leave out the AES and AVB
+    ones (``sources.offered``; typed by hand such an entry still links, and
+    the wiring diagram warns). The Dante lists hold every port: a Dante
+    channel comes out of whatever jack the port is."""
+    return {f: [s.text for s in S.offered(S.listing(sources, f, 10 ** 6),
+                                          '' if f in DANTE_FIELDS else 'analog')]
+            for f in FIELDS}
 
 
 # -- the page --------------------------------------------------------------------
@@ -243,7 +254,7 @@ def port_labels(project_id):
     out = {}
     for model_name, model, number, word in (('deviceinput', DeviceInput, 'input_number', 'In'),
                                             ('deviceoutput', DeviceOutput, 'output_number', 'Out')):
-        for pk, device_id, position, _ in _numbered(model, number, device__project_id=project_id):
+        for pk, device_id, position, _, _ in _numbered(model, number, device__project_id=project_id):
             dante = 'Dante ' if kinds.get(device_id) == Device.COMM else ''
             out[(model_name, pk)] = f'{names.get(device_id, "")} {dante}{word} {position}'
     for port in CommPort.objects.filter(device__project_id=project_id):
@@ -290,6 +301,12 @@ def build(device, data=None, counts=None):
             cell.warning = (f'{cell.source.group} is on Dante network '
                             f'“{cell.source.network}”, not “{device.dante_network.strip()}”. '
                             'Devices on different networks cannot be routed to each other.')
+        if (cell.source is not None and f not in DANTE_FIELDS
+                and S.tier(cell.source.port_type, 'analog') == S.MISMATCHED):
+            # Issue #240: typed by hand, or linked before the port was typed.
+            # Kept as it is; said here and in the wiring diagram's Warnings.
+            cell.warning = (f'That is an {PORT_TYPE_NAMES[cell.source.port_type]} port; '
+                            'a 4-wire is analog.')
         return cell
 
     def text_cell(name, value, max_length):

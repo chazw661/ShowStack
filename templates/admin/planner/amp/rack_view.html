@@ -307,6 +307,9 @@
         display: inline-flex; align-items: center; justify-content: center;
     }
     .amp-link-btn.linked { color: #3ddc84 !important; opacity: 1; }
+    /* Issue #240: linked to an I/O output of another port type. */
+    .amp-input-table td.amp-input-cell.linked.mismatch { box-shadow: inset 2px 0 0 #f5a524; }
+    .amp-link-btn.linked.mismatch { color: #f5a524 !important; }
     button.amp-link-btn.linked { cursor: pointer; }
     .amp-link-menu {
         position: absolute; z-index: 50; padding: 4px;
@@ -1014,23 +1017,23 @@
                         <tbody>
                             {% for ch in card.channels %}
                             <tr{% if ch.avb_unused %} class="amp-avb-unused"{% endif %}>
-                                <td class="stream-col amp-input-cell{% if ch.links.avb_stream %} linked{% endif %}">
+                                <td class="stream-col amp-input-cell{% if ch.links.avb_stream %} linked{% endif %}{% if ch.mismatch.avb_stream %} mismatch{% endif %}">
                                     {# PR 2b-2: the datalist is the picker; an entry links the input. #}
                                     <input type="text" class="amp-cell-input"
                                            value="{{ ch.avb_stream|default:'' }}"
                                            list="amp-avb-input-options"
                                            data-channel-id="{{ ch.pk }}"
                                            data-field="avb_stream"{% if not can_edit %} readonly{% endif %}>
-                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="avb_stream" linked=ch.links.avb_stream %}
+                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="avb_stream" linked=ch.links.avb_stream mismatch=ch.mismatch.avb_stream %}
                                 </td>
                                 <td class="ch-num">{{ ch.channel_number }}</td>
-                                <td class="amp-input-cell{% if ch.links.analog_input %} linked{% endif %}">
+                                <td class="amp-input-cell{% if ch.links.analog_input %} linked{% endif %}{% if ch.mismatch.analog_input %} mismatch{% endif %}">
                                     <input type="text" class="amp-cell-input"
                                            value="{{ ch.analog_input }}"
                                            list="amp-analog-input-options"
                                            data-channel-id="{{ ch.pk }}"
                                            data-field="analog_input"{% if not can_edit %} readonly{% endif %}>
-                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="analog_input" linked=ch.links.analog_input %}
+                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="analog_input" linked=ch.links.analog_input mismatch=ch.mismatch.analog_input %}
                                 </td>
                             </tr>
                             {% endfor %}
@@ -1050,13 +1053,13 @@
                             <tr>
                                 <td class="stream-col"></td>
                                 <td class="ch-num">{{ ch.channel_number }}</td>
-                                <td class="amp-input-cell{% if ch.links.aes_input %} linked{% endif %}">
+                                <td class="amp-input-cell{% if ch.links.aes_input %} linked{% endif %}{% if ch.mismatch.aes_input %} mismatch{% endif %}">
                                     <input type="text" class="amp-cell-input"
                                            value="{{ ch.aes_input }}"
                                            list="amp-aes-input-options"
                                            data-channel-id="{{ ch.pk }}"
                                            data-field="aes_input"{% if not can_edit %} readonly{% endif %}>
-                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="aes_input" linked=ch.links.aes_input %}
+                                    {% include "admin/planner/amp/_input_link.html" with channel_id=ch.pk field="aes_input" linked=ch.links.aes_input mismatch=ch.mismatch.aes_input %}
                                 </td>
                             </tr>
                             {% endfor %}
@@ -1423,7 +1426,7 @@
         postForm(url, { field: field, value: el.value })
             .then(function (r) {
                 if (r.success) {
-                    if ('linked' in r) showLink(el.closest('.amp-input-cell'), r.linked);
+                    if ('linked' in r) showLink(el.closest('.amp-input-cell'), r.linked, r.mismatch);
                     flashState(el, 'saved');
                     setTimeout(function () { flashState(el, null); }, 600);
                 } else {
@@ -1459,15 +1462,21 @@
         });
     }
 
-    function showLink(cell, linked) {
+    function showLink(cell, linked, mismatch) {
         if (!cell) return;
+        // Issue #240: mismatch = "an Analog output, not AES" when the linked
+        // I/O output's port type is not this input's. Fixed words from the
+        // server; set as an attribute, never as markup.
+        mismatch = linked ? (mismatch || '') : '';
         var btn = cell.querySelector('.amp-link-btn');
         cell.classList.toggle('linked', !!linked);
+        cell.classList.toggle('mismatch', !!mismatch);
         if (!btn) return;
         btn.classList.toggle('linked', !!linked);
-        var text = linked ? 'Linked to ' + linked : 'Not linked. Pick an entry from the list to link it.';
-        btn.setAttribute('title', text);
-        btn.setAttribute('aria-label', linked ? 'Linked to ' + linked : 'Not linked');
+        btn.classList.toggle('mismatch', !!mismatch);
+        var where = linked ? 'Linked to ' + linked + (mismatch ? ': ' + mismatch : '') : '';
+        btn.setAttribute('title', linked ? where : 'Not linked. Pick an entry from the list to link it.');
+        btn.setAttribute('aria-label', linked ? where : 'Not linked');
     }
 
     function bindLinkButtons() {

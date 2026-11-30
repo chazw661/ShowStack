@@ -64,6 +64,39 @@
   /* Read-only: a comms link this port is in, edited on the comm device's page. */
   .ss-comm-note { margin-top: 3px; font-size: 11px; line-height: 1.25; text-align: left; }
   .ss-comm-note a { color: #8ec5ff; }
+  /* Issue #240: the port's type under its name, and the range tool above
+     the grid. Narrow on purpose: the cell is an eighth of the page. */
+  .device-input-cell select.ss-port-type {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin-top: 3px;
+    font-size: 11px !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 1px 2px !important;
+    box-sizing: border-box;
+  }
+  /* A portrait tablet leaves a cell about 50px: drop the select's arrow so
+     "Analog" / "Not set" are read whole rather than cut off. */
+  @media (max-width: 900px) {
+    .device-input-cell select.ss-port-type {
+      -webkit-appearance: none; appearance: none; background-image: none !important;
+      padding: 1px 0 !important; font-size: 10px !important; text-align: center; text-align-last: center;
+    }
+  }
+  .device-input-cell .ss-type-note {
+    margin-top: 3px;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: left;
+    color: #f5a524;
+  }
+  .ss-type-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+                   margin: 6px 0 8px; font-size: 12px; color: #ccc; }
+  .ss-type-range input[type="number"] { width: 64px; }
+  .ss-type-range .ss-type-range-msg { flex: 1 1 200px; color: #9fd39f; }
+  .ss-type-range .ss-type-range-msg.error { color: #ff8a80; }
 </style>
 
 <div class="js-inline-admin-formset inline-group">
@@ -94,6 +127,22 @@
     <fieldset class="module {{ inline_admin_formset.classes }}">
       <h2>{{ inline_admin_formset.opts.verbose_name_plural|capfirst }}</h2>
 
+      {% if inline_admin_formset.forms and inline_admin_formset.forms.0.port_type and not inline_admin_formset.forms.0.port_type.field.disabled %}
+      {% comment %}Issue #240: set a run of ports' types at once. It only
+      fills the selects below (admin/js/port_types.js); Save stores them. A
+      range past the last port is refused, in words, and sets nothing (no
+      min / max on the boxes: the browser would then block the device's Save).{% endcomment %}
+      <div class="ss-type-range" data-side="input" data-word="In" data-count="{{ inline_admin_formset.forms|length }}">
+        <span>Set port type:</span>
+        <label>In <input type="number" class="ss-type-from" inputmode="numeric" aria-label="First port"></label>
+        <label>to <input type="number" class="ss-type-to" inputmode="numeric" aria-label="Last port"></label>
+        <select class="ss-type-value" aria-label="Type to set">
+          {% for value, label in inline_admin_formset.forms.0.port_type.field.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
+        <button type="button" class="button ss-type-set">Set</button>
+        <span class="ss-type-range-msg" role="status" aria-live="polite"></span>
+      </div>
+      {% endif %}
       <table class="dynamic-deviceinput_set" width="100%" cellspacing="0">
         <tbody>
           {% for form_chunk in inline_admin_formset.forms|chunk:8 %}
@@ -113,6 +162,8 @@
 
                   {{ form.signal_name }}
                   {% if form.link_note %}<div class="ss-link-note">{{ form.link_note }}</div>{% endif %}
+                  {% if form.port_type %}{{ form.port_type }}{{ form.port_type.errors }}{% endif %}
+                  {% for note in form.type_notes %}<div class="ss-type-note">{{ note }}</div>{% endfor %}
                   {% for note in form.comm_notes %}<div class="ss-comm-note">{% if note.device_id %}<a href="{% url 'admin:planner_device_change' note.device_id %}#comm-patch">{{ note.text }}</a>{% else %}{{ note.text }}{% endif %}</div>{% endfor %}
                   {% if form.b_ref %}
                     <div class="ss-b-row">

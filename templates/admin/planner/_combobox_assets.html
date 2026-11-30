@@ -181,6 +181,8 @@
           console: (o.getAttribute('data-console') || '').trim(),
           bus: (o.getAttribute('data-bus') || '').trim(),
           ref: (o.getAttribute('data-ref') || '').trim(),
+          // An I/O output's port type ("AES"), when one is set (issue #240).
+          type: (o.getAttribute('data-type') || '').trim(),
           // Filter over the whole label so a typed console name, bus number
           // or signal name all narrow the list. Because the label starts with
           // the console name, typing one keeps that console's group whole --
@@ -320,6 +322,12 @@
         // No bus to show: inside a group that is just the name, and for the
         // ungrouped p1/galaxy lists the label *is* the name.
         li.textContent = opt.console ? opt.value : opt.label;
+      }
+      if (opt.type) {
+        var typeEl = document.createElement('span');
+        typeEl.className = 'combobox-opt-meta combobox-opt-type';
+        typeEl.textContent = ' · ' + opt.type;
+        li.appendChild(typeEl);
       }
       li.addEventListener('mousedown', function (e) {
         e.preventDefault();  // keep focus on the input, so blur can't race

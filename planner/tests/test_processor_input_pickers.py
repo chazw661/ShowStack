@@ -364,12 +364,15 @@ class SaveRuleTests(_Client, TestCase):
                                     args=[self.sl.p1_config.pk]))
         self.assertEqual(r.status_code, 200)
         html = r.content.decode()
-        self.assertEqual(html.count('<datalist id="p1-input-suggestions">'), 1)
-        self.assertIn('<option value="Lobby · FOH PM5 Mtx 3" data-console="FOH PM5">', html)
+        # Issue #240: one list per input type, each built once.
+        self.assertEqual(html.count('<datalist id="p1-input-suggestions-aes">'), 1)
+        self.assertEqual(html.count('<datalist id="p1-input-suggestions-analog">'), 1)
+        self.assertEqual(html.count('<option value="Lobby · FOH PM5 Mtx 3" data-console="FOH PM5">'), 2)
         self.assertIn('data-kind="p1input" data-input-id="%d" data-linked="Left · Y001 Out 1"'
                       % self.aes1.pk, html)
         self.assertEqual(html.count('class="proc-link-btn'), 8)     # AES 1-4 + Analog 1-4
-        self.assertEqual(html.count('list="p1-input-suggestions"'), 8)   # AVB: free text
+        self.assertEqual(html.count('list="p1-input-suggestions-aes"'), 4)
+        self.assertEqual(html.count('list="p1-input-suggestions-analog"'), 4)   # AVB: free text
 
 
 # -- keeping linked text current ------------------------------------------------
