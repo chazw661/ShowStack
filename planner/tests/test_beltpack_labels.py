@@ -685,8 +685,11 @@ class LabelViewTests(TestCase):
         self.login(self.owner)
         body = self.summary(sessions=self.both()).json()
         self.assertEqual((body['labels'], body['sheets'], body['skipped']), (2, 1, 2))
-        self.assertIn('PRINT-AT-100pct', body['filename'])
-        body = self.summary(sessions=self.both(), start=12).json()
+        self.assertIn('-OL1502WJ-PRINT-AT-ACTUAL-SIZE', body['filename'])
+        body = self.summary(sessions=self.both(), start=18).json()
+        self.assertEqual(body['sheets'], 2)
+        body = self.summary(sessions=self.both(), start=12, stock='OL3016LP').json()
+        self.assertIn('-OL3016LP-PRINT-AT-ACTUAL-SIZE', body['filename'])
         self.assertEqual(body['sheets'], 2)
 
     def test_pdf_response(self):
@@ -697,7 +700,7 @@ class LabelViewTests(TestCase):
         self.assertEqual(r['Content-Type'], 'application/pdf')
         self.assertEqual(r['X-Frame-Options'], 'SAMEORIGIN')
         self.assertIn('inline;', r['Content-Disposition'])
-        self.assertIn('PRINT-AT-100pct.pdf', r['Content-Disposition'])
+        self.assertIn('-OL1502WJ-PRINT-AT-ACTUAL-SIZE.pdf', r['Content-Disposition'])
         r = self.client.get(self.pdf_url(download='1'))
         self.assertIn('attachment;', r['Content-Disposition'])
 
@@ -760,7 +763,7 @@ class LabelViewTests(TestCase):
         r = self.client.get(self.pdf_url(sessions=self.other_session.pk))
         self.assertEqual(r.status_code, 200)
         r = self.client.get(reverse('planner:mic_tracker_print') + f'?session={self.keynote.pk}')
-        self.assertEqual(r.context['selected_session'], 0)
+        self.assertEqual(r.context['selected_sessions'], set())
         self.assertNotContains(r, 'Keynote')
 
     def test_non_member_session_cannot_select_the_project(self):
@@ -802,14 +805,14 @@ class LabelViewTests(TestCase):
         self.assertContains(r, f'<a href="{url}" class="btn-mtt btn-mtt-export">🖨 Print Labels</a>',
                             html=True)
         r = self.client.get(url)
-        self.assertEqual(r.context['selected_session'], 0)
+        self.assertEqual(r.context['selected_sessions'], set())
 
     def test_print_page_preselects_the_session(self):
         self.login(self.owner)
         r = self.client.get(reverse('planner:mic_tracker_print') + f'?session={self.panel.pk}')
-        self.assertEqual(r.context['selected_session'], self.panel.pk)
+        self.assertEqual(r.context['selected_sessions'], {self.panel.pk})
         box = '<input type="checkbox" name="sessions" value="{}" data-day="{}"{}>'
         self.assertContains(r, box.format(self.panel.pk, self.day.pk, ' checked'))
         self.assertContains(r, box.format(self.keynote.pk, self.day.pk, ''))
-        self.assertContains(r, 'Print at 100%')
+        self.assertContains(r, '<strong>Print at Actual Size</strong>')
         self.assertTrue(r.context['running_available'])

@@ -138,7 +138,8 @@
 
             <div class="pb-panel">
                 <h3>Logos (PNG or JPEG)</h3>
-                <p class="pb-note">The logo prints top-right in the header, 8 mm high. A wider logo shrinks to fit, down to 6 mm high: up to {{ max_aspect|floatformat:2 }}:1 wide. Wider than that, and the mark prints instead.</p>
+                <p class="pb-note">The logo prints across the top of the label, up to {{ stock.logo_max_mm }} mm high on {{ stock.part }} ({{ stock.size_text }}){% for other in other_stocks %}, {{ other.logo_max_mm }} mm on {{ other.part }} ({{ other.size_text }}){% endfor %}. A wider logo prints shorter, down to {{ logo_min_mm }} mm high: up to {{ max_aspect|floatformat:2 }}:1 wide. Wider than that, and the mark prints instead. The notes and the preview here are for {{ stock.part }}.</p>
+                {% if running_no_logo %}<p class="pb-note" id="pb-running-no-logo">Running order labels print without the logo on {{ stock.part }}; single name labels keep it.</p>{% endif %}
                 {% for logo in logos %}
                 <div class="pb-logo">
                     <div class="pb-logo-title">{{ logo.title }}</div>

@@ -38,7 +38,8 @@ def logo_notes(brand, stock):
     notes = {kind: [] for kind in B.LOGO_KINDS}
     full = brand.full_logo_kind
     widest = L.max_logo_aspect(stock)
-    low, high = _mm(L.LOGO_MIN_HEIGHT), _mm(L.LOGO_HEIGHT)
+    tallest = float(L.geometry(stock).logo_max)
+    low, high = _mm(L.LOGO_MIN_HEIGHT), _mm(tallest)
     mark = brand.logo('mark')
     for logo in brand.logos:
         out = notes[logo.kind]
@@ -67,7 +68,7 @@ def logo_notes(brand, stock):
             out.append(('warn', 'Too wide to print even at {:.0f} mm high: {:.1f}:1 against at '
                                 'most {:.1f}:1, so {}.'.format(low, logo.aspect, widest, instead)))
             continue
-        if height < L.LOGO_HEIGHT - 1e-6:
+        if height < tallest - 1e-6:
             out.append(('ok', 'Prints across the top of the label, {:.1f} mm high: as tall '
                               'as the label\'s width allows (up to {:.0f} mm).'.format(_mm(height), high)))
         else:
@@ -110,6 +111,10 @@ def project_branding(request):
         'can_edit': can_edit_current_project(request),
         'bw_separated': separated,
         'max_aspect': L.max_logo_aspect(stock),
+        'stock': stock,
+        'logo_min_mm': round(_mm(L.LOGO_MIN_HEIGHT)),
+        'other_stocks': [s for s in STOCKS.values() if s.part != stock.part],
+        'running_no_logo': L.running_drops_logo(stock, brand.frame()),
         'default_bg_k': B.DEFAULT_BG_K,
     })
 

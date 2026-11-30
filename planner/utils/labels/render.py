@@ -214,11 +214,64 @@ def _canvas(buffer, stock, title):
     c.setTitle(title)
     c.setAuthor('ShowStack')
     c.setCreator('ShowStack')
+    # Asks the viewer's print dialog to start at Actual Size instead of "Fit
+    # to page". Acrobat and Preview honour it; browsers may not, which is
+    # why the page, the filename and the alignment bars all still say so.
+    c.setViewerPreference('PrintScaling', 'None')
     return c
+
+
+def titled(title, stock):
+    """A PDF title that names the stock it was laid out for: the title is
+    what the viewer's window and the print queue show."""
+    return '{} \u2014 {}'.format(title, stock.summary)
+
+
+# The page footer: which stock this sheet is for, so a PDF made for one
+# stock is not fed the other's sheets. In the widest clear band that a
+# printer can reach: the bottom margin, else the top one, else the gap above
+# the last row of labels (OL3016LP's margins are 0.25", inside most
+# printers' unprintable edge).
+FOOTER_SIZE = 7
+PRINTER_EDGE = 12        # points from the paper's edge most printers leave blank
+PRINT_AT = 'Print at Actual Size (100%)'
+
+
+def footer_text(stock):
+    return '{} \u00b7 {} \u00b7 ShowStack'.format(stock.summary, PRINT_AT)
+
+
+def footer_baseline(stock, dy_mm=0.0):
+    """Where the footer's baseline goes, or None if no band is clear of the
+    labels' bleed at this calibration offset."""
+    b, dy = bleed() + 1.5, float(mm(repr(dy_mm)))
+    cap = L.CAP_HEIGHT * FOOTER_SIZE
+    descent = fonts.descent(fonts.REGULAR, FOOTER_SIZE)
+    first, last = stock.label_rect(1), stock.label_rect(stock.count)
+    bands = [(PRINTER_EDGE, float(last.y) - dy - b),
+             (float(first.top) - dy + b, float(stock.page_h) - PRINTER_EDGE)]
+    if stock.rows > 1:
+        above = stock.label_rect(stock.count - stock.cols)
+        bands.append((float(last.top) - dy + b, float(above.y) - dy - b))
+    for low, high in bands:
+        if high - low >= cap + descent:
+            return (low + high) / 2 - (cap - descent) / 2
+    return None
+
+
+def _footer(c, stock, dy_mm=0.0):
+    y = footer_baseline(stock, dy_mm)
+    if y is None:
+        return
+    c.setFillColor(K(100))       # black toner only, like the default theme
+    c.setFont(fonts.REGULAR, FOOTER_SIZE)
+    c.drawCentredString(float(stock.page_w) / 2, y, footer_text(stock))
 
 
 def build_layouts(data, mode, stock, frame=L.PLAIN):
     if mode == 'running':
+        # Without the logo where it would crowd the names out.
+        frame = L.running_frame(stock, frame)
         pages = []
         for unit in running_units(data):
             pages.extend(L.paginate_running(unit, stock, frame))
@@ -228,7 +281,7 @@ def build_layouts(data, mode, stock, frame=L.PLAIN):
 
 def render_labels_pdf(layouts, stock, options, title='Beltpack labels'):
     buffer = BytesIO()
-    c = _canvas(buffer, stock, title)
+    c = _canvas(buffer, stock, titled(title, stock))
     if not layouts:
         c.setFont(fonts.REGULAR, 12)
         c.drawCentredString(float(stock.page_w) / 2, float(stock.page_h) / 2,
@@ -238,6 +291,7 @@ def render_labels_pdf(layouts, stock, options, title='Beltpack labels'):
     logos = _Logos(options.brand, paint.grey_logos)
     for lay, (p, position) in zip(layouts, sheet_positions(stock, len(layouts), options.start)):
         while page < p:
+            _footer(c, stock, options.dy_mm)
             c.showPage()
             page += 1
         r = stock.label_rect(position, options.dx_mm, options.dy_mm)
@@ -245,6 +299,7 @@ def render_labels_pdf(layouts, stock, options, title='Beltpack labels'):
         c.translate(float(r.x), float(r.y))
         draw_label(c, lay, options, paint, logos)
         c.restoreState()
+    _footer(c, stock, options.dy_mm)
     c.showPage()
     c.save()
     return buffer.getvalue()
@@ -284,22 +339,28 @@ def _scale_bar(c, x, y, length_mm, vertical=False):
             c.drawCentredString(x + d, y + 8, label)
 
 
+SWATCH_NOTE = ('Colour check: compare with the branding page. '
+               'The small square is what black & white prints.')
+
+
+def _swatch_entries(brand):
+    entries = [('Background', brand.bg, brand.bg_k)]
+    greys, _ = brand.bw_accents()
+    return entries + [('Accent {}'.format(i + 1), hexv, k)
+                      for i, (hexv, k) in enumerate(zip(brand.accents, greys))]
+
+
 def _swatches(c, x, top, brand):
     """The brand's colours as printed: a square of each beside the grey it
     becomes in black & white, labelled with its hex. Printed on the venue's
     printer before a full sheet, it shows a colour shift while the colours
     can still be changed."""
-    entries = [('Background', brand.bg, brand.bg_k)]
-    greys, _ = brand.bw_accents()
-    entries += [('Accent {}'.format(i + 1), hexv, k)
-                for i, (hexv, k) in enumerate(zip(brand.accents, greys))]
     side, step = float(mm(8)), float(mm(45))
     c.setFont(fonts.BOLD, 7)
     c.setFillColor(black)
-    c.drawString(x, top, 'Colour check: compare with the branding page. '
-                 'The small square is what black & white prints.')
+    c.drawString(x, top, SWATCH_NOTE)
     y = top - 5 - side
-    for i, (title, hexv, k) in enumerate(entries):
+    for i, (title, hexv, k) in enumerate(_swatch_entries(brand)):
         sx = x + i * step
         c.setFillColor(HexColor(hexv) if hexv else K(k))
         c.rect(sx, y, side, side, fill=1, stroke=0)
@@ -314,35 +375,69 @@ def _swatches(c, x, top, brand):
         c.drawString(tx, y + side - 23, 'B&W K{}'.format(k))
 
 
-def render_alignment_pdf(stock, options):
-    """The fit test: every label outline, its 3.2 mm safe zone and 2.5 mm
-    bleed, centre crosshairs, a horizontal and a vertical 100 mm bar --
-    printers can scale the two axes differently, and either is enough to
-    ruin a sheet -- and a swatch of each brand colour."""
-    buffer = BytesIO()
-    c = _canvas(buffer, stock, 'Label alignment test - {}'.format(stock.part))
-    g = L.geometry(stock)
-    b = bleed()
-    for position in range(1, stock.count + 1):
-        r = stock.label_rect(position, options.dx_mm, options.dy_mm)
-        x, y = float(r.x), float(r.y)
-        c.setStrokeColor(black)
-        c.setLineWidth(0.25)
-        c.setDash()
-        c.roundRect(x, y, g.label.w, g.label.h, g.corner_r, fill=0, stroke=1)
-        c.setDash(2, 2)
-        c.rect(x + g.safe.x, y + g.safe.y, g.safe.w, g.safe.h, fill=0, stroke=1)
-        c.setDash(0.5, 1.5)
-        c.rect(x - b, y - b, g.label.w + 2 * b, g.label.h + 2 * b, fill=0, stroke=1)
-        c.setDash()
-        cx, cy, arm = x + g.label.w / 2, y + g.label.h / 2, g.size * 0.1
-        c.line(cx - arm, cy, cx + arm, cy)
-        c.line(cx, cy - arm, cx, cy + arm)
-        c.setFont(fonts.REGULAR, 7)
-        c.drawCentredString(cx, cy - arm - 9, str(position))
+def _swatch_column(c, x, top, brand):
+    """The same swatches stacked down a side margin, each with its text
+    underneath, for a stock with no room between the rows."""
+    side = float(mm(7))
+    for i, (title, hexv, k) in enumerate(_swatch_entries(brand)):
+        y = top - side - i * (side + 30)
+        c.setFillColor(HexColor(hexv) if hexv else K(k))
+        c.rect(x, y, side, side, fill=1, stroke=0)
+        c.setFillColor(K(k))
+        c.rect(x + side + 2, y, side / 2, side / 2, fill=1, stroke=0)
+        c.setFillColor(black)
+        c.setFont(fonts.BOLD, 6)
+        c.drawString(x, y - 7, title)
+        c.setFont(fonts.REGULAR, 6)
+        c.drawString(x, y - 14, hexv or 'K{}'.format(k))
+        c.drawString(x, y - 21, 'B&W K{}'.format(k))
 
-    dx, dy = float(mm(repr(options.dx_mm))), float(mm(repr(options.dy_mm)))
-    first, below = stock.label_rect(1), stock.label_rect(1 + stock.cols)
+
+def _sideways(c, x, y, text, font, size):
+    """``text`` reading up the page from (x, y), its baseline on x."""
+    c.saveState()
+    c.translate(x, y)
+    c.rotate(90)
+    c.setFont(font, size)
+    c.drawString(0, 0, text)
+    c.restoreState()
+    return c.stringWidth(text, font, size)
+
+
+def _fitted(c, text, font, size, width):
+    """Set ``font`` at ``size``, or smaller if ``text`` is wider than
+    ``width``."""
+    wide = c.stringWidth(text, font, size)
+    if wide > width:
+        size = size * width / wide
+    c.setFont(font, size)
+
+
+# Row gaps at least this tall (bleed taken off) hold the alignment page's
+# bars, notes and swatches. Tighter than that and they go in the margins and
+# inside the labels, where nothing is printed over a die line.
+ALIGNMENT_GAP_MIN = 40
+
+
+def alignment_is_compact(stock):
+    gap = float(stock.pitch_y - stock.label_h) - 2 * bleed()
+    return stock.rows > 1 and gap < ALIGNMENT_GAP_MIN
+
+
+def _alignment_line(stock, options):
+    return ('ShowStack label alignment: {}. Offset X {:+.1f} mm, Y {:+.1f} mm. '
+            'Dashed = 3.2 mm safe zone; dotted = 2.5 mm bleed.'.format(
+                stock.summary, options.dx_mm, options.dy_mm))
+
+
+BARS_LINE = ('Each bar should measure exactly 100 mm. If it does not, '
+             'print at Actual Size (100%), not "Fit to page".')
+
+
+def _alignment_in_gaps(c, stock, options, dx, dy):
+    """Bars, notes and swatches in the gaps between the rows."""
+    b = bleed()
+    first, below = stock.label_rect(1), stock.label_rect(min(stock.count, 1 + stock.cols))
     gap_mid = float(below.top + first.y) / 2
     bar_x = float(first.x) + dx
     _scale_bar(c, bar_x, gap_mid - 4 - dy, 100)
@@ -360,12 +455,11 @@ def render_alignment_pdf(stock, options):
     # line taller, so it starts half a line higher.
     y = (float(below.y + third.top) / 2 if third else float(below.y) - 12) + (10 if order else 4) - dy
     c.setFont(fonts.BOLD, 8)
-    c.drawString(bar_x, y, 'Each bar should measure exactly 100 mm. If it does not, '
-                 'print at 100% / Actual size, not "Fit to page".')
+    c.drawString(bar_x, y, BARS_LINE)
+    line = _alignment_line(stock, options)
+    _fitted(c, line, fonts.REGULAR, 8, float(stock.page_w) - bar_x - PRINTER_EDGE)
+    c.drawString(bar_x, y - 12, line)
     c.setFont(fonts.REGULAR, 8)
-    c.drawString(bar_x, y - 12, 'ShowStack label alignment: {}. Offset X {:+.1f} mm, Y {:+.1f} mm. '
-                 'Dashed = 3.2 mm safe zone; dotted = 2.5 mm bleed.'.format(
-                     stock.part, options.dx_mm, options.dy_mm))
     if order:
         c.drawString(bar_x, y - 24, order)
         width = c.stringWidth(order, fonts.REGULAR, 8)
@@ -375,6 +469,76 @@ def render_alignment_pdf(stock, options):
     if stock.rows > 1:
         above = stock.label_rect(1 + (stock.rows - 2) * stock.cols)
         _swatches(c, bar_x, float(above.y) - b - 9 - dy, options.brand)
+
+
+def _alignment_in_margins(c, stock, options, g, dx, dy):
+    """For a stock whose rows nearly touch (OL1502WJ: 0.2" apart, less than
+    the bleed twice over). The bars run inside the labels and move with the
+    calibration offset like the outlines do; the notes and the swatches sit
+    in the page margins and stay where they are."""
+    first, last = stock.label_rect(1), stock.label_rect(stock.count)
+    page_w, page_h = float(stock.page_w), float(stock.page_h)
+
+    # Horizontal bar: across the first row, above the crosshairs. Vertical
+    # bar: down the last column, left of them.
+    _scale_bar(c, float(first.x) + g.safe.x + dx, float(first.top) - 26 - dy, 100)
+    column = stock.label_rect(stock.cols)
+    _scale_bar(c, float(column.x) + g.safe.x + 4 + dx, float(first.top) - dy, 100, vertical=True)
+
+    c.setFillColor(black)
+    wide = page_w - 2 * PRINTER_EDGE
+    _fitted(c, BARS_LINE, fonts.BOLD, 8, wide)
+    c.drawCentredString(page_w / 2, page_h - 21, BARS_LINE)
+    line = _alignment_line(stock, options)
+    _fitted(c, line, fonts.REGULAR, 7, wide)
+    c.drawCentredString(page_w / 2, 14, line)
+
+    # Up the left margin: where to buy the stock, then the swatch note.
+    y0 = float(last.y)
+    order = order_line(stock)
+    if order:
+        width = _sideways(c, 22, y0, order, fonts.REGULAR, 8)
+        c.linkURL(stock.order_url, (14, y0, 25, y0 + width), relative=0)
+    _sideways(c, 34, y0, SWATCH_NOTE, fonts.BOLD, 7)
+    _swatch_column(c, page_w - PRINTER_EDGE - 38, float(first.top), options.brand)
+
+
+def render_alignment_pdf(stock, options):
+    """The fit test, for one stock: every label outline, its 3.2 mm safe
+    zone and 2.5 mm bleed, centre crosshairs, a horizontal and a vertical
+    100 mm bar -- printers can scale the two axes differently, and either is
+    enough to ruin a sheet -- and a swatch of each brand colour. Printed on
+    plain paper and held against a sheet of the stock."""
+    buffer = BytesIO()
+    c = _canvas(buffer, stock, titled('Label alignment test', stock))
+    g = L.geometry(stock)
+    b = bleed()
+    for position in range(1, stock.count + 1):
+        r = stock.label_rect(position, options.dx_mm, options.dy_mm)
+        x, y = float(r.x), float(r.y)
+        c.setStrokeColor(black)
+        c.setLineWidth(0.25)
+        c.setDash()
+        if g.corner_r:
+            c.roundRect(x, y, g.label.w, g.label.h, g.corner_r, fill=0, stroke=1)
+        else:
+            c.rect(x, y, g.label.w, g.label.h, fill=0, stroke=1)
+        c.setDash(2, 2)
+        c.rect(x + g.safe.x, y + g.safe.y, g.safe.w, g.safe.h, fill=0, stroke=1)
+        c.setDash(0.5, 1.5)
+        c.rect(x - b, y - b, g.label.w + 2 * b, g.label.h + 2 * b, fill=0, stroke=1)
+        c.setDash()
+        cx, cy, arm = x + g.label.w / 2, y + g.label.h / 2, g.size * 0.1
+        c.line(cx - arm, cy, cx + arm, cy)
+        c.line(cx, cy - arm, cx, cy + arm)
+        c.setFont(fonts.REGULAR, 7)
+        c.drawCentredString(cx, cy - arm - 9, str(position))
+
+    dx, dy = float(mm(repr(options.dx_mm))), float(mm(repr(options.dy_mm)))
+    if alignment_is_compact(stock):
+        _alignment_in_margins(c, stock, options, g, dx, dy)
+    else:
+        _alignment_in_gaps(c, stock, options, dx, dy)
     c.showPage()
     c.save()
     return buffer.getvalue()
@@ -393,18 +557,19 @@ PREVIEW_SINGLE = SingleItem(pack=1, day_label='Day 1', name='Sarah McMillan',
 
 def preview_layouts(brand, stock):
     frame = brand.frame()
-    running = L.paginate_running(PREVIEW_RUNNING, stock, frame)[0]
-    return (L.layout_running(running, stock, frame),
+    bare = L.running_frame(stock, frame)
+    running = L.paginate_running(PREVIEW_RUNNING, stock, bare)[0]
+    return (L.layout_running(running, stock, bare),
             L.layout_single(PREVIEW_SINGLE, stock, frame))
 
 
 def render_preview_pdf(brand, stock):
     """One page: a running-order and a single-name label, in colour and in
     black & white, each clipped to its die line as it will look peeled."""
-    s = float(stock.label_w)
+    s, tall = float(stock.label_w), float(stock.label_h)
     gap, caption = 0.35 * 72, 14
     width = 2 * s + 3 * gap
-    height = 2 * (s + caption) + 3 * gap
+    height = 2 * (tall + caption) + 3 * gap
     buffer = BytesIO()
     fonts.register_fonts()
     c = pdfcanvas.Canvas(buffer, pagesize=(width, height), pageCompression=1,
@@ -414,12 +579,12 @@ def render_preview_pdf(brand, stock):
     for row, (lay, name) in enumerate(((running, 'Running order'), (single, 'Single name'))):
         for col, color in enumerate((True, False)):
             x = gap + col * (s + gap)
-            y = height - (row + 1) * (s + caption + gap)
+            y = height - (row + 1) * (tall + caption + gap)
             options = Options(color=color, brand=brand)
             c.saveState()
             c.translate(x, y + caption)
             p = c.beginPath()
-            p.roundRect(0, 0, s, float(stock.label_h), float(stock.corner_r))
+            p.roundRect(0, 0, s, tall, float(stock.corner_r))
             c.clipPath(p, stroke=0, fill=0)
             draw_label(c, lay, options)
             c.restoreState()

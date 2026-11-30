@@ -831,7 +831,7 @@ def _label_filename(project, params):
     else:
         scope = '{}-sessions'.format(len(sessions))
     parts = ['ShowStack-labels', slugify(show or project.name)[:40], slugify(scope)[:40],
-             params['mode'], 'PRINT-AT-100pct']
+             params['mode'], params['stock'].part, 'PRINT-AT-ACTUAL-SIZE']
     return '-'.join(p for p in parts if p) + '.pdf'
 
 
@@ -847,10 +847,15 @@ def _pdf_response(pdf, filename, download):
 def mic_tracker_print_view(request):
     """The print page: a session checklist, mode and calibration controls
     around an iframe showing the real PDF. ``?session=<id>`` (the A2 tab's
-    shortcut) ticks that session; without it nothing is ticked."""
+    shortcut) ticks that session; without it nothing is ticked.
+
+    ``?stock=<part>`` picks the label stock; the page reloads with it when
+    the picker changes, carrying the ticked sessions in ``?sessions=``. An
+    unknown part gets the default stock rather than an error: the value
+    comes back from the browser's storage and a stock can be retired."""
     from planner.utils.labels.brand import brand_for
-    from planner.utils.labels.layout import running_order_available
-    from planner.utils.labels.stock import DEFAULT_STOCK, OFFSET_LIMIT_MM, STOCKS
+    from planner.utils.labels.layout import running_drops_logo, running_order_available
+    from planner.utils.labels.stock import DEFAULT_STOCK, OFFSET_LIMIT_MM, STOCKS, get_stock
 
     project = _scoped_project(request)
     if project is None:
@@ -865,21 +870,30 @@ def mic_tracker_print_view(request):
         selected_session = int(request.GET.get('session') or 0)
     except ValueError:
         selected_session = 0
-    if not MicSession.objects.filter(pk=selected_session, day__project=project).exists():
-        selected_session = 0
+    wanted = {selected_session}
+    for part in request.GET.get('sessions', '').split(',')[:500]:
+        part = part.strip()
+        if part.isascii() and part.isdigit():
+            wanted.add(int(part))
+    selected_sessions = set(MicSession.objects.filter(pk__in=wanted, day__project=project)
+                            .values_list('pk', flat=True))
 
-    stock = STOCKS[DEFAULT_STOCK]
-    running_available, running_reason = running_order_available(stock, brand.frame())
+    stock = get_stock(request.GET.get('stock')) or STOCKS[DEFAULT_STOCK]
+    frame = brand.frame()
+    running_available, running_reason = running_order_available(stock, frame)
     context = {
         **_shared_header_context(request),
         'brand': brand,
         'has_logo': bool(brand.logo_candidates()),
         'can_edit_branding': _can_edit_current_project(request),
         'days': days,
-        'selected_session': selected_session,
+        'selected_sessions': selected_sessions,
         'stock': stock,
+        'stocks': list(STOCKS.values()),
+        'default_stock': DEFAULT_STOCK,
         'running_available': running_available,
         'running_reason': running_reason,
+        'running_no_logo': running_available and running_drops_logo(stock, frame),
         'start_positions': range(1, stock.count + 1),
         'stock_cols': stock.cols,
         'offset_limit': OFFSET_LIMIT_MM,
@@ -924,7 +938,7 @@ def mic_labels_alignment_pdf(request):
                       dy_mm=clamp_offset(request.GET.get('dy')),
                       brand=brand_for(project, with_logo_content=False))
     pdf = render_alignment_pdf(stock, options)
-    filename = 'ShowStack-label-alignment-{}-PRINT-AT-100pct.pdf'.format(stock.part)
+    filename = 'ShowStack-label-alignment-{}-PRINT-AT-ACTUAL-SIZE.pdf'.format(stock.part)
     return _pdf_response(pdf, filename, request.GET.get('download') == '1')
 
 

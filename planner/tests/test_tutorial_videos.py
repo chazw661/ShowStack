@@ -32,11 +32,11 @@ from planner.tests.test_amp_output_cabinets import Fixture as AmpFixture
 from planner.tests.test_help import WORD_LIMIT, visible_words
 from planner.tests.test_power_plan_single_entry import SingleEntryBase
 from planner.utils.labels.render import Options, render_alignment_pdf
-from planner.utils.labels.stock import STOCKS
+from planner.utils.labels.stock import DEFAULT_STOCK, STOCKS
 
 LABELS_ID = tutorials.TUTORIAL_VIDEOS['labels']
 POWER_ID = tutorials.TUTORIAL_VIDEOS['power']
-ORDER_URL = 'https://www.onlinelabels.com/products/ol3016lp'
+ORDER_URL = 'https://www.onlinelabels.com/products/ol1502wj'
 
 BUTTON = re.compile(r'<button[^>]*class="ss-tutorial-btn[^"]*"[^>]*>')
 IFRAME = re.compile(r'<iframe[^>]*>', re.I)
@@ -183,14 +183,14 @@ class LabelPageTests(VideoAssertions, TestCase):
         self.assertEqual(link.group(1), 'Order labels ↗')
         # It sits in the same line as the stock description.
         sub = re.search(r'<div class="mtp-sub">(.*?)</div>', html, re.S).group(1)
-        self.assertIn(STOCKS['OL3016LP'].description.replace('"', '&quot;'), sub)
+        self.assertIn(STOCKS[DEFAULT_STOCK].description.replace('"', '&quot;'), sub)
         self.assertIn('mtp-order', sub)
 
     def test_order_link_hidden_for_a_stock_without_one(self):
         from dataclasses import replace
-        stock = replace(STOCKS['OL3016LP'], order_url='')
+        stock = replace(STOCKS[DEFAULT_STOCK], order_url='')
         self.login(self.owner)
-        with mock.patch.dict(STOCKS, {'OL3016LP': stock}):
+        with mock.patch.dict(STOCKS, {DEFAULT_STOCK: stock}):
             html = self.page('planner:mic_tracker_print')
         self.assertNotIn('id="mtp-order"', html)
         self.assertNotIn(ORDER_URL, html)
@@ -223,7 +223,7 @@ class LabelPageTests(VideoAssertions, TestCase):
         text = page.extract_text()
         self.assertIn('Labels: OnlineLabels OL3016LP — onlinelabels.com/products/ol3016lp', text)
         uris = [a.get_object()['/A']['/URI'] for a in page.get('/Annots', [])]
-        self.assertIn(ORDER_URL, uris)
+        self.assertIn(STOCKS['OL3016LP'].order_url, uris)
 
     def test_alignment_pdf_without_order_url_has_no_line(self):
         from dataclasses import replace
@@ -337,6 +337,6 @@ class HelpVideoTests(VideoAssertions, TestCase):
         self.assertIsNotNone(link)
         # Help fragments carry no template logic, so the URL is written out:
         # this keeps it in step with the stock registry.
-        self.assertIn('href="{}"'.format(STOCKS['OL3016LP'].order_url), link.group(0))
+        self.assertIn('href="{}"'.format(STOCKS[DEFAULT_STOCK].order_url), link.group(0))
         self.assertIn('target="_blank"', link.group(0))
         self.assertIn('rel="noopener"', link.group(0))
