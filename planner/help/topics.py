@@ -442,7 +442,8 @@ TOPICS = (
         pages=(
             'admin:planner_device_changelist',
         ),
-        keywords=('port type', 'analog', 'analogue', 'aes', 'avb', 'jack', 'rio3224', 'rio1608',
+        keywords=('port type', 'analog', 'analogue', 'aes', 'aes3', 'aes/ebu', 'aes50', 'madi',
+                  'dante', 'avb', 'jack', 'rio3224', 'rio1608',
                   'layout', 'mismatch', 'warning', 'not listed', 'range',),
     ),
     Topic(

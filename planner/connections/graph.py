@@ -216,8 +216,9 @@ def _physical(link, port):
 
 def _carries(link):
     """"AES" / "Analog" for a cable from an I/O port to a processor or an
-    amp, for the line's label (the model stores no port type, so the port's
-    row cannot say it); '' for any other link."""
+    amp, for the line's label: what the link carries (its transport), which
+    is not always the port's own type (``port_type``; a link that disagrees
+    with a set type gets the ``port_type`` warning). '' for any other link."""
     port = link.from_port
     if (port is None or link.comm or link.source[0] == 'fk'
             or port.ref.split(':', 1)[0] not in IO_PORTS):

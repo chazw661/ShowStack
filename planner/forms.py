@@ -588,6 +588,10 @@ class DeviceInputInlineFormSet(forms.BaseInlineFormSet):
                                         'A channel has one B source.')
 
 
+# "AES" is AES3 (AES/EBU), never AES50; the stored value stays 'aes'.
+PORT_TYPE_TITLE = 'Port type: Analog, AES3 or AVB. Not set = offered to every input.'
+
+
 def _port_type_select(form):
     """The port's type select (issue #240). "Not set" posts '' and is saved
     as NULL (the model field's ``empty_value``). A POST that does not carry
@@ -595,7 +599,7 @@ def _port_type_select(form):
     not read as "Not set" and wipe the type, so the field is dropped then."""
     field = form.fields['port_type']
     field.choices = [('', 'Not set')] + [c for c in field.choices if c[0]]
-    field.widget.attrs.update({'class': 'ss-port-type', 'title': 'Port type',
+    field.widget.attrs.update({'class': 'ss-port-type', 'title': PORT_TYPE_TITLE,
                                'aria-label': 'Port type'})
     form.type_notes = []
     if form.is_bound and not field.disabled and form.add_prefix('port_type') not in form.data:

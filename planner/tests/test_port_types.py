@@ -572,6 +572,71 @@ class FourWireTests(_Rig, TestCase):
             '4W 1: That is an AES port; a 4-wire is analog.'])
 
 
+class CommDeviceTests(_Rig, TestCase):
+    """A comm device's DeviceInput / DeviceOutput rows are Dante channels,
+    not jacks: its page offers no port type, and saving it sets none."""
+
+    def setUp(self):
+        super().setUp()
+        self.arc = make_comm(self.project, 'Arcadia')
+
+    def types(self):
+        return (list(DeviceInput.objects.filter(device=self.arc).order_by('input_number')
+                     .values_list('port_type', flat=True)),
+                list(DeviceOutput.objects.filter(device=self.arc).order_by('output_number')
+                     .values_list('port_type', flat=True)))
+
+    def post(self, **extra):
+        arc = self.arc
+        data = {'name': arc.name, 'location': '', 'input_count': arc.input_count,
+                'output_count': arc.output_count, 'four_wire_count': arc.four_wire_count,
+                'two_wire_count': arc.two_wire_count, 'dante_network': arc.dante_network,
+                'primary_ip_address': '', 'secondary_ip_address': '',
+                comm_patch.PRESENT: '1', '_continue': '1'}
+        page = comm_patch.build(arc)
+        for row in page.din + page.dout + page.four_wire + page.two_wire:
+            for cell in row.cells.values():
+                data[cell.name] = cell.value
+        data.update(extra)
+        return self.client.post(self.device_url(self.arc), data)
+
+    def test_the_page_has_no_type_select_range_tool_or_layout(self):
+        for url in (self.device_url(self.arc),
+                    reverse('admin:planner_device_add') + '?kind=comm'):
+            html = self.client.get(url).content.decode()
+            self.assertIn('Dante network', html)
+            for absent in ('ss-port-type', 'ss-type-range', 'port_layout',
+                           'Fill port types from'):
+                self.assertNotIn(absent, html, f'{absent} on {url}')
+
+    def test_saving_it_leaves_every_port_untyped(self):
+        self.assertEqual(self.types(), ([None] * 4, [None] * 4))
+        self.assertEqual(self.post().status_code, 302)
+        self.assertEqual(self.types(), ([None] * 4, [None] * 4))
+        # More channels: the new rows are untyped too.
+        self.arc.input_count = self.arc.output_count = 6
+        self.assertEqual(self.post().status_code, 302)
+        self.assertEqual(self.types(), ([None] * 6, [None] * 6))
+
+    def test_a_post_that_carries_types_or_a_layout_sets_nothing(self):
+        r = self.post(**{'port_layout': 'rio3224', 'outputs-0-port_type': 'aes',
+                         'inputs-0-port_type': 'analog', 'outputs-TOTAL_FORMS': '4',
+                         'outputs-INITIAL_FORMS': '4', 'inputs-TOTAL_FORMS': '4',
+                         'inputs-INITIAL_FORMS': '4'})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.types(), ([None] * 4, [None] * 4))
+
+    def test_saving_it_does_not_touch_a_type_already_on_a_row(self):
+        # Nothing in the app sets one; a row that has one keeps it.
+        DeviceOutput.objects.filter(device=self.arc, output_number=2).update(port_type='aes')
+        self.assertEqual(self.post().status_code, 302)
+        self.assertEqual(self.types(), ([None] * 4, [None, 'aes', None, None]))
+
+    def test_an_io_device_is_unchanged_by_this(self):
+        html = self.client.get(self.device_url()).content.decode()
+        self.assertEqual(html.count('class="ss-port-type"'), 24 + 8)
+
+
 # -- the device page -----------------------------------------------------------
 
 @override_settings(STORAGES=PLAIN_STATIC)
@@ -584,6 +649,9 @@ class DevicePageTests(_Rig, TestCase):
         self.assertIn('<option value="" selected>Not set</option>', html)
         self.assertIn('admin/js/port_types.js', html)
         self.assertIn('Fill port types from', html)
+        self.assertEqual(html.count('title="Port type: Analog, AES3 or AVB. '
+                                    'Not set = offered to every input."'), 24 + 8)
+        self.assertIn('<option value="aes">AES</option>', html)       # stored value: 'aes'
 
     def test_setting_a_type_and_not_set_through_a_real_post(self):
         r = self.post_device(**{'outputs-16-port_type': 'aes', 'inputs-0-port_type': 'analog'})
