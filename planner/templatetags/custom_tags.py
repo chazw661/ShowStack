@@ -64,3 +64,11 @@ def photo_url_in(slot, photo_index):
     if not slot or photo_index is None:
         return ''
     return photo_index.for_slot(slot)
+
+
+@register.filter
+def port_type_name(value):
+    """``{{ source.port_type|port_type_name }}`` -- "AES" for 'aes'; '' for a
+    port with no type set (issue #240)."""
+    from planner.models import PORT_TYPE_NAMES
+    return PORT_TYPE_NAMES.get(value, '')

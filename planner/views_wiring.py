@@ -59,6 +59,7 @@ WARNING_TITLES = {
     'drift': 'Label differs from the stream',
     'duplicate': 'Same name, location and IP (rename one to link its outputs)',
     'dante_network': 'Dante link between different Dante networks (cannot be routed)',
+    'port_type': 'Port type does not match the link',
 }
 
 
@@ -88,6 +89,7 @@ def warnings_for(graph, lay):
             'title': WARNING_TITLES.get(w['kind'], w['kind']),
             'edge': f"{labels.get(edge['from'], edge['from'])} → {labels.get(edge['to'], edge['to'])}",
             'text': (' / '.join(w['networks']) if w['kind'] == 'dante_network'
+                     else w['detail'] if w['kind'] == 'port_type'
                      else _text(w.get('text'))),
             'candidates': [_candidate(c, labels) for c in w.get('candidates', ())],
         })

@@ -364,9 +364,16 @@ class NamesRenderAsTextTests(StaticLiveServerTestCase):
         processor_sources.link_from_text(aes1)
         self.assertEqual(Connection.objects.count(), 1)
         page = self.open(reverse('admin:planner_p1processor_change', args=[config.pk]))
-        values = page.eval_on_selector_all('#p1-input-suggestions option', 'os => os.map(o => o.value)')
-        self.assertEqual(sorted(values), sorted([io, mtx]))
-        groups = page.eval_on_selector_all('#p1-input-suggestions option',
+        # Issue #240: one list per input type; the box's output is typed AES,
+        # so it carries a data-type the panel draws as a dim tag.
+        DeviceOutput.objects.filter(device=box).update(port_type='aes')
+        page.reload()
+        page.wait_for_load_state('networkidle')
+        for slot, expected in (('aes', [io, mtx]), ('analog', [mtx])):
+            values = page.eval_on_selector_all(f'#p1-input-suggestions-{slot} option',
+                                               'os => os.map(o => o.value)')
+            self.assertEqual(sorted(values), sorted(expected))
+        groups = page.eval_on_selector_all('#p1-input-suggestions-aes option',
                                            'os => os.map(o => o.dataset.console)')
         self.assertEqual(sorted(groups), sorted([QUOTED, NAME]))
         marker = f'.proc-link-btn[data-input-id="{aes1.pk}"]'
@@ -380,6 +387,54 @@ class NamesRenderAsTextTests(StaticLiveServerTestCase):
         self.assert_text(page, '.combobox-opt', io, 'picker row')
         self.assert_text(page, '.combobox-opt-group', NAME, 'picker group header')
         self.assert_text(page, '.combobox-opt-group', QUOTED, 'picker group header')
+        self.assert_text(page, '.combobox-opt-type', 'AES', 'port type tag')
+
+    def test_port_type_notes_and_warnings_with_hostile_names(self):
+        # Issue #240: a link on a port typed otherwise is flagged on the
+        # device page, the processor page, the rack view and in the wiring
+        # diagram's Warnings. The notes are fixed words; the warning quotes
+        # the port's name and both device names.
+        from planner.connections import amp_sources, processor_sources
+        from planner.models import (Amp, AmpChannel, AmpLocation, Connection, Device,
+                                    DeviceOutput, Location, P1Input, P1Processor,
+                                    SystemProcessor)
+        proc = SystemProcessor.objects.create(project=self.project, name=NAME, device_type='P1',
+                                              location=Location.objects.create(
+                                                  project=self.project, name='Racks'))
+        config = P1Processor.objects.create(system_processor=proc)
+        box = Device.objects.create(project=self.project, name=QUOTED, output_count=1)
+        out = DeviceOutput.objects.create(device=box, output_number=1, signal_name=NAME,
+                                          port_type='analog')
+        entry = f'{NAME} · {QUOTED} Out 1'
+        aes1 = P1Input.objects.get(p1_processor=config, input_type='AES', channel_number=1)
+        aes1.label = entry
+        aes1.save()
+        processor_sources.link_from_text(aes1)             # typed by hand: Analog into AES
+        amp = Amp.objects.create(project=self.project, name=QUOTED, location=AmpLocation.objects.create(
+            project=self.project, name='Amp Racks'))
+        ch, _ = AmpChannel.objects.update_or_create(amp=amp, channel_number=1,
+                                                    defaults={'aes_input': entry})
+        amp_sources.link_from_text(ch, 'aes_input')
+        self.assertEqual(Connection.objects.filter(from_id=out.pk).count(), 2)
+
+        page = self.open(reverse('planner:wiring_diagram'))
+        self.assert_text(page, '.wd-warnings li', 'Port type does not match the link', 'warning title')
+        self.assert_text(page, '.wd-warnings li', f'Out 1 ({NAME}) is an Analog port', 'warning text')
+        self.assert_text(page, '.wd-warnings li', QUOTED, 'warning edge')
+
+        page = self.open(reverse('admin:planner_device_change', args=[box.pk]))
+        self.assert_text(page, '.ss-type-note', 'Linked as AES, but this is an Analog port',
+                         'device page note')
+        self.assert_text(page, '.device-output-cell input[type=text]', NAME, 'port name')
+
+        page = self.open(reverse('admin:planner_p1processor_change', args=[config.pk]))
+        self.assert_text(page, '.proc-type-note', 'Linked to an Analog output, not AES',
+                         'processor page note')
+
+        page = self.open(reverse('admin:planner_amp_changelist'))
+        self.assertEqual(page.get_attribute('.amp-link-btn.mismatch', 'title'),
+                         f'Linked to {entry}: an Analog output, not AES')
+        self.assert_text(page, 'input.amp-cell-input[data-field="aes_input"]', entry, 'amp input text')
 
     # -- Wiring Diagram ----------------------------------------------------------
 

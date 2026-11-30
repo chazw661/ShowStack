@@ -277,8 +277,23 @@ from .models import Device, ConsoleInput, ConsoleAuxOutput, ConsoleMatrixOutput
 
 
 
+def port_layout_field():
+    """Issue #240: "Fill port types from" a known device's layout. Not a
+    model field -- a device has no model. ``DeviceAdmin.save_related`` hands
+    the choice to ``port_layouts.apply``, which types only the ports whose
+    type is not set."""
+    from planner.connections import port_layouts
+    return forms.ChoiceField(
+        required=False, label='Fill port types from',
+        choices=[('', 'No layout')] + port_layouts.CHOICES,
+        help_text='Sets Analog / AES on the ports whose type is not set, when you save. '
+                  'A port that already has a type is never changed.')
+
+
 class DeviceForm(forms.ModelForm):
     """Full form used when editing an existing Device."""
+    port_layout = port_layout_field()
+
     class Meta:
         model = Device
         fields = ["name", "input_count", "output_count"]
@@ -302,6 +317,8 @@ class NameOnlyForm(forms.ModelForm):
     A stripped‐down ModelForm used only on the very first "Add":
     only name, input_count and output_count.
     """
+    port_layout = port_layout_field()
+
     class Meta:
         model = Device
         fields = ["name", "input_count", "output_count"]
@@ -571,6 +588,24 @@ class DeviceInputInlineFormSet(forms.BaseInlineFormSet):
                                         'A channel has one B source.')
 
 
+# "AES" is AES3 (AES/EBU), never AES50; the stored value stays 'aes'.
+PORT_TYPE_TITLE = 'Port type: Analog, AES3 or AVB. Not set = offered to every input.'
+
+
+def _port_type_select(form):
+    """The port's type select (issue #240). "Not set" posts '' and is saved
+    as NULL (the model field's ``empty_value``). A POST that does not carry
+    the field at all -- a page opened before this existed, a script -- must
+    not read as "Not set" and wipe the type, so the field is dropped then."""
+    field = form.fields['port_type']
+    field.choices = [('', 'Not set')] + [c for c in field.choices if c[0]]
+    field.widget.attrs.update({'class': 'ss-port-type', 'title': PORT_TYPE_TITLE,
+                               'aria-label': 'Port type'})
+    form.type_notes = []
+    if form.is_bound and not field.disabled and form.add_prefix('port_type') not in form.data:
+        del form.fields['port_type']
+
+
 class DeviceInputInlineForm(forms.ModelForm):
     """Inline form for I/O Device Inputs.
 
@@ -596,7 +631,7 @@ class DeviceInputInlineForm(forms.ModelForm):
 
     class Meta:
         model = DeviceInput
-        fields = ("input_number", "signal_name")
+        fields = ("input_number", "signal_name", "port_type")
         widgets = {
             'signal_name': forms.TextInput(attrs={
                 'class': 'vTextField',
@@ -612,6 +647,7 @@ class DeviceInputInlineForm(forms.ModelForm):
         self.project_id = project_id
         self.fields['input_number'].required = False
         self.fields['signal_name'].required = False
+        _port_type_select(self)
         self.input_suggestions = _device_input_suggestions(project_id)
 
         # B: its own stored link, never the name.
@@ -685,7 +721,7 @@ class DeviceOutputInlineForm(forms.ModelForm):
 
     class Meta:
         model = DeviceOutput
-        fields = ("output_number", "signal_name")
+        fields = ("output_number", "signal_name", "port_type")
         widgets = {
             'signal_name': forms.TextInput(attrs={
                 'class': 'vTextField',
@@ -700,6 +736,7 @@ class DeviceOutputInlineForm(forms.ModelForm):
         self.project_id = project_id
         self.fields['output_number'].required = False
         self.fields['signal_name'].required = False
+        _port_type_select(self)
         self.output_suggestions = _device_output_suggestions(project_id)
 
         # Same as inputs. DeviceOutputInline prefetches console_output and its
@@ -982,6 +1019,11 @@ def _picker_only_for_aes_and_analog(form):
     by the inline). AVB inputs are network streams: free text, no list."""
     if form.instance.input_type not in ('AES', 'ANALOG'):
         form.fields['label'].widget.attrs.pop('list', None)
+    else:
+        # Issue #240: one datalist per input type ("...-aes", "...-analog"),
+        # each listing the outputs of that type first.
+        attrs = form.fields['label'].widget.attrs
+        attrs['list'] = f"{attrs['list']}-{form.instance.input_type.lower()}"
 
 
 class P1InputInlineForm(forms.ModelForm):

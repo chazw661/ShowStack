@@ -1585,6 +1585,19 @@ class ConsoleAdmin(BaseEquipmentAdmin):
 
 # ———— your inlines here ——————————————————————————————————
 
+def _type_notes(formset, model_name):
+    """Each port's links that its type does not suit (issue #240), read
+    fresh from the types as stored: one lookup for the whole grid."""
+    from planner.connections import port_types
+    device = formset.instance
+    if not device.pk:
+        return
+    found = port_types.by_port(port_types.mismatches(device.project_id))
+    for form in formset.forms:
+        if form.instance.pk:
+            form.type_notes = [m.port_note for m in found.get((model_name, form.instance.pk), [])]
+
+
 def _comm_notes(formset, side):
     """Each port's read-only comms links ("← Arcadia Dante Out 3"), edited
     on the comm device's page: one lookup for the whole grid."""
@@ -1632,6 +1645,7 @@ class DeviceInputInline(BaseEquipmentInline):
                     if not form.instance.pk:
                         form.initial.setdefault('input_number', idx + 1)
                 _comm_notes(self, 'in')
+                _type_notes(self, 'deviceinput')
             
             def get_form_kwargs(self, index):
                 """Pass project_id to each form, and the B picker's options,
@@ -1653,7 +1667,7 @@ class DeviceOutputInline(BaseEquipmentInline):
     form = DeviceOutputInlineForm
     extra = 0
     ordering = ['output_number']
-    fields = ['output_number', 'signal_name']
+    fields = ['output_number', 'signal_name', 'port_type']
     template = "admin/planner/device_output_grid.html"
    
     def get_queryset(self, request):
@@ -1683,6 +1697,7 @@ class DeviceOutputInline(BaseEquipmentInline):
                     if not form.instance.pk:
                         form.initial.setdefault('output_number', idx + 1)
                 _comm_notes(self, 'out')
+                _type_notes(self, 'deviceoutput')
             
             def get_form_kwargs(self, index):
                 """Pass project_id to each form"""
@@ -1708,6 +1723,7 @@ class DeviceAdmin(BaseEquipmentAdmin):
         css = {
             'all': ('admin/css/device_list_buttons.css',)
         }
+        js = ('admin/js/port_types.js',)
 
 
     COMM_FIELDS = ['name', 'location', 'input_count', 'output_count', 'four_wire_count',
@@ -1728,9 +1744,13 @@ class DeviceAdmin(BaseEquipmentAdmin):
     def get_fields(self, request, obj=None):
         if self._is_comm(request, obj):
             return list(self.COMM_FIELDS)
+        # "Fill port types from" (issue #240) is a form field, not a model
+        # one: only on a form that can be saved.
+        layout = (['port_layout'] if (self.has_add_permission(request) if obj is None
+                                      else self.has_change_permission(request, obj)) else [])
         if obj is None:
-            return ['name', 'location', 'primary_ip_address', 'secondary_ip_address', 'console_connection', 'dante_network', 'input_count', 'output_count']
-        return ['name', 'location', 'primary_ip_address', 'secondary_ip_address', 'console_connection', 'dante_network']
+            return ['name', 'location', 'primary_ip_address', 'secondary_ip_address', 'console_connection', 'dante_network', 'input_count', 'output_count'] + layout
+        return ['name', 'location', 'primary_ip_address', 'secondary_ip_address', 'console_connection', 'dante_network'] + layout
 
     def get_form(self, request, obj=None, **kwargs):
         if self._is_comm(request, obj):
@@ -1740,6 +1760,16 @@ class DeviceAdmin(BaseEquipmentAdmin):
         else:
             kwargs['form'] = DeviceForm
         form = super().get_form(request, obj, **kwargs)
+        layout = form.base_fields.get('port_layout')
+        if layout is not None and obj is not None:
+            # Only a hint: the name is free text, so nothing is preselected
+            # and nothing is applied until the engineer chooses a layout.
+            from planner.connections import port_layouts
+            guess = port_layouts.match(obj.name)
+            if guess is not None:
+                layout = copy.deepcopy(layout)
+                layout.help_text = f"{layout.help_text} This device's name suggests {guess.label}."
+                form.base_fields['port_layout'] = layout
         field = form.base_fields.get('dante_network')
         project = getattr(request, 'current_project', None)
         if field is not None and project is not None:
@@ -1769,10 +1799,24 @@ class DeviceAdmin(BaseEquipmentAdmin):
             context['comm_far_json'] = script_json(context['comm_page'].far)
         return super().render_change_form(request, context, add, change, form_url, obj)
 
+    def _apply_port_layout(self, request, form):
+        """After the port rows exist: type the untyped ones from the chosen
+        layout, and say what happened -- a count that does not fit the layout
+        is always reported, never skipped in silence."""
+        key = form.cleaned_data.get('port_layout')
+        if not key:
+            return
+        from planner.connections import port_layouts
+        result = port_layouts.apply(form.instance, key)
+        messages.info(request, result.summary)
+        for text in result.messages:
+            messages.warning(request, text)
+
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         device = form.instance
         if not device.is_comm:
+            self._apply_port_layout(request, form)
             return
         from planner.connections import comm_patch
         page = getattr(form, 'comm_page', None)
@@ -1907,6 +1951,13 @@ class DeviceAdmin(BaseEquipmentAdmin):
             obj.project = request.current_project
         if not change and self._is_comm(request):
             obj.kind = Device.COMM
+        # Issue #240: a new device given a layout and no port counts takes
+        # the layout's.
+        key = form.cleaned_data.get('port_layout')
+        if key and not change and not obj.is_comm and not (obj.input_count or obj.output_count):
+            from planner.connections import port_layouts
+            layout = port_layouts.LAYOUTS[key]
+            obj.input_count, obj.output_count = layout.input_count, layout.output_count
         
         super().save_model(request, obj, form, change)
 
@@ -2598,12 +2649,20 @@ class AmpAdmin(BaseEquipmentAdmin):
             # The link button's tooltip names the source, as its entry reads now.
             named = {(s.model, s.pk, s.field): s.text for s in sources}
             links = amp_sources.links_for(channels)
+            # Issue #240: a link to an I/O output typed otherwise, read from
+            # the port types as they are now (never stored).
+            from planner.connections import port_types
+            wrong = ({m.connection: m for m in port_types.mismatches(request.current_project.pk)}
+                     if links else {})
             for ch in channels:
                 ch.links = {}
+                ch.mismatch = {}
                 for f in amp_sources.FIELDS:
                     conn = links.get((ch.pk, f))
                     ch.links[f] = (named.get((conn.from_ct.model, conn.from_id, f)) or 'its source'
                                    if conn else '')
+                    ch.mismatch[f] = (wrong[conn.pk].input_note
+                                      if conn and conn.pk in wrong else '')
 
         return super().changelist_view(request, extra_context=extra_context)
 
@@ -3051,15 +3110,20 @@ class SystemProcessorAdmin(BaseEquipmentAdmin):
 # ========== P1 / Galaxy input pickers (wiring diagram, PR 2b-3) ==========
 
 class ProcessorInputFormSet(forms.models.BaseInlineFormSet):
-    """Carries the page's picker: ``picker`` (the datalist's Sources, built
-    once per page) and ``linked`` ({input pk: entry it is linked to})."""
-    picker = ()
+    """Carries the page's picker: ``pickers`` ({'aes' / 'analog': that
+    datalist's Sources}, built once per page: an input lists the I/O outputs
+    of its own type, then those with no type set -- issue #240), ``linked``
+    ({input pk: entry it is linked to}) and ``mismatched`` ({input pk: what
+    is wrong with the output it is linked to})."""
+    pickers = {}
     linked = {}
+    mismatched = {}
     can_edit = False
 
     def _construct_form(self, i, **kwargs):
         form = super()._construct_form(i, **kwargs)
         form.linked = self.linked.get(form.instance.pk, '') if form.instance.pk else ''
+        form.mismatch = self.mismatched.get(form.instance.pk, '') if form.instance.pk else ''
         form.pickable = form.instance.input_type in ('AES', 'ANALOG')
         return form
 
@@ -3072,14 +3136,21 @@ class ProcessorInputPickerMixin:
         formset = super().get_formset(request, obj, **kwargs)
         project = self._inline_project(request, obj)
         sources = processor_sources.all_sources(project) if project else []
-        formset.picker = processor_sources.listing(sources)
+        formset.pickers = processor_sources.listings(sources)
         formset.can_edit = bool(project) and can_edit_project(request.user, project)
         formset.linked = {}
+        formset.mismatched = {}
         if obj is not None:
             named = {s.key: s.text for s in sources}
             links = processor_sources.links_for(list(obj.inputs.all()))
             formset.linked = {pk: named.get((c.from_ct.model, c.from_id)) or 'its source'
                               for (_, pk), c in links.items()}
+            if links:
+                # Read from the port types as they are now; never stored.
+                from planner.connections import port_types
+                wrong = {m.connection: m for m in port_types.mismatches(project.pk)} if project else {}
+                formset.mismatched = {pk: wrong[c.pk].input_note
+                                      for (_, pk), c in links.items() if c.pk in wrong}
         return formset
 
 

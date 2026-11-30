@@ -12,6 +12,11 @@ one entry links the input (a ``Connection`` whose transport is the input's
 own type, aes or analog); anything else links nothing and removes a link it
 had. Entries that would read the same are lengthened (``sources``). AVB
 inputs are network streams and are never linked here.
+
+An I/O output with a port type set (issue #240) is listed only for inputs of
+that type, ahead of the outputs with none; a console output has no type.
+``picker`` still holds every entry, so one typed by hand links, and a link
+made before its port was typed survives a re-save.
 """
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -74,9 +79,15 @@ def picker(project, sources=None):
     return S.picker(sources, lambda field: MAX_LENGTH).get('', {})
 
 
-def listing(sources):
-    """The datalist's entries, duplicates included (they link nothing)."""
-    return S.listing(sources, '', MAX_LENGTH)
+def listing(sources, slot=''):
+    """The datalist's entries for an input of type ``slot`` ('aes' /
+    'analog'; '' = every entry), duplicates included (they link nothing)."""
+    return S.offered(S.listing(sources, '', MAX_LENGTH), slot)
+
+
+def listings(sources):
+    """{'aes': [...], 'analog': [...]}: the page's two datalists."""
+    return {slot: listing(sources, slot) for slot in INPUT_TRANSPORT.values()}
 
 
 def _ct(model):

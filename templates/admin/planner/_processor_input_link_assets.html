@@ -16,6 +16,8 @@ by p1_input_inline.html and galaxy_input_inline.html; installs once.
   .proc-link-btn.linked { color: #3ddc84 !important; opacity: 1; }
   .proc-link-btn.linked.pending { opacity: 0.4; }
   button.proc-link-btn.linked { cursor: pointer; }
+  .proc-type-note { display: block; margin-top: 2px; font-size: 10px; font-weight: normal;
+                    line-height: 1.25; color: #f5a524; }
   .proc-link-menu {
     position: absolute; z-index: 50; padding: 4px;
     background: var(--ss-raised, #2b2b2b); border: 1px solid var(--ss-border, #444); border-radius: 4px;
@@ -49,6 +51,9 @@ by p1_input_inline.html and galaxy_input_inline.html; installs once.
     btn.classList.toggle('linked', !!linked);
     btn.classList.remove('pending');
     if (cell) cell.classList.toggle('linked', !!linked);
+    // The port-type note is about the link: no link, no note.
+    var note = cell && cell.querySelector('.proc-type-note');
+    if (note && !linked) note.remove();
     var text = linked ? 'Linked to ' + linked : 'Not linked. Pick an entry from the list and save to link it.';
     btn.setAttribute('title', text);
     btn.setAttribute('aria-label', linked ? 'Linked to ' + linked : 'Not linked');

@@ -87,6 +87,14 @@ node (``two_wire``), for the same tab. A Dante one between devices whose Dante n
 set and differ is in ``warnings`` (kind ``dante_network``). A comm device's
 node carries ``device_kind: 'comm'``; any device with a Dante network set,
 ``dante_network``.
+
+A stored link on an I/O port whose type is set and is not what the link
+carries (issue #240: an AES input linked to an Analog output, a 4-wire on an
+AES port) is in ``warnings`` too (kind ``port_type``, with its ``detail`` in
+words). It is worked out here on every call from the port's type as it is
+now -- nothing is stored, the link is never touched, and retyping the port
+is all it takes to clear it. Console links, Dante links and links matched
+from text are never checked.
 """
 import hashlib
 import json
@@ -208,13 +216,38 @@ def _physical(link, port):
 
 def _carries(link):
     """"AES" / "Analog" for a cable from an I/O port to a processor or an
-    amp, for the line's label (the model stores no port type, so the port's
-    row cannot say it); '' for any other link."""
+    amp, for the line's label: what the link carries (its transport), which
+    is not always the port's own type (``port_type``; a link that disagrees
+    with a set type gets the ``port_type`` warning). '' for any other link."""
     port = link.from_port
     if (port is None or link.comm or link.source[0] == 'fk'
             or port.ref.split(':', 1)[0] not in IO_PORTS):
         return ''
     return PHYSICAL.get(link.transport, '')
+
+
+PORT_TYPE_NAMES = {'analog': 'Analog', 'aes': 'AES', 'avb': 'AVB'}   # == models.PORT_TYPES
+
+
+def port_type_mismatch(link):
+    """The I/O port of a stored link whose type is not what the link
+    carries, as (the port, the other end), or None."""
+    if link.source[0] != 'connection' or link.transport not in PORT_TYPE_NAMES:
+        return None
+    for port, other in ((link.from_port, link.to_port), (link.to_port, link.from_port)):
+        if (port is not None and port.ref.split(':', 1)[0] in IO_PORTS
+                and sources.tier(port.port_type, link.transport) == sources.MISMATCHED):
+            return port, other
+    return None
+
+
+def _port_type_detail(link, port, other):
+    """"Out 5 (Foldback) is an Analog port, linked as AES to AES 4"."""
+    kind = PORT_TYPE_NAMES[port.port_type]
+    name = f' ({port.text})' if port.text else ''
+    text = (f"{_physical(link, port)}{name} is an {kind} port, "
+            f"linked as {PORT_TYPE_NAMES[link.transport]}")
+    return f'{text} to {other.label}' if other is not None else text
 
 
 def unique_names(index):
@@ -845,6 +878,17 @@ def project_graph(project, index=None, matches=None):
         for networks in mismatched:
             warnings.append({'kind': 'dante_network', 'edge': edge_id, 'networks': list(networks)})
         for link in links:
+            wrong = port_type_mismatch(link)
+            if wrong:
+                port, other = wrong
+                warnings.append({
+                    'kind': 'port_type', 'edge': edge_id, 'source': port.ref,
+                    'connection': link.source[1], 'node': port.node,
+                    'port': str(_physical(link, port)), 'name': port.text,
+                    'port_type': port.port_type, 'transport': link.transport,
+                    'far': ' '.join(x for x in (names.get(other.node, ''), str(other.label)) if x)
+                    if other is not None else '',
+                    'detail': _port_type_detail(link, port, other)})
             if link.ambiguous or link.drift:
                 warnings.append({
                     'kind': 'ambiguous' if link.ambiguous else 'drift',

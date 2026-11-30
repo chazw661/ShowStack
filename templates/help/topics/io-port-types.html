@@ -1,0 +1,20 @@
+<p class="help-lede">Say which jacks on a stage box are Analog, AES or AVB, so an AES input is only offered AES outputs.</p>
+
+<h3>Steps</h3>
+<ol>
+  <li>Open the I/O device under <em>Devices</em>.</li>
+  <li>Under each port, pick <em>Analog</em>, <em>AES</em> or <em>AVB</em>. <em>Not set</em> means the port is offered to every input.</li>
+  <li>For a run of ports, use <em>Set port type</em> above the grid (Out 17 to 24, AES), then <em>Set</em>.</li>
+  <li>For a known rack, choose it in <em>Fill port types from</em>. Only untyped ports are filled; a message says if the port counts differ.</li>
+  <li><em>Save</em>.</li>
+</ol>
+
+<h3>Good to know</h3>
+<ul>
+  <li><em>AES</em> means AES3 (AES/EBU). AES50 is not AES.</li>
+  <li>Leave MADI, Dante and other network or multichannel links <em>Not set</em>.</li>
+  <li>AVB-typed ports are not offered to any input yet.</li>
+  <li>Processor, amp and 4-wire pickers list ports of the input's type, then untyped ports. Other types are not listed.</li>
+  <li>Changing a type never changes a link. A link on a port of another type is kept and flagged in amber: under the port, on the processor or amp input, in the Wiring Diagram's <em>Warnings</em> and in the System Report.</li>
+  <li>Typing a hidden entry exactly still links it, with the same warning.</li>
+</ul>

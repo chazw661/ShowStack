@@ -42,11 +42,16 @@
     {% with fs=inline_admin_formset.formset %}
       {% comment %}PR 2b-3: the AES / Analog inputs' picker, one entry per
       I/O and console output, grouped by device (connections.processor_sources).{% endcomment %}
-      <datalist id="galaxy-input-suggestions">
-        {% for s in fs.picker %}
-          <option value="{{ s.text }}" data-console="{{ s.group }}"></option>
+      {% comment %}Issue #240: one list per input type. An I/O output with a
+      port type set is listed only for inputs of that type, ahead of the
+      outputs with none; data-type is its type, shown dimmed on its row.{% endcomment %}
+      {% for slot, entries in fs.pickers.items %}
+      <datalist id="galaxy-input-suggestions-{{ slot }}">
+        {% for s in entries %}
+          <option value="{{ s.text }}" data-console="{{ s.group }}"{% if s.model == 'deviceoutput' and s.port_type %} data-type="{{ s.port_type|port_type_name }}"{% endif %}></option>
         {% endfor %}
       </datalist>
+      {% endfor %}
     {% endwith %}
     {% include "admin/planner/_processor_input_link_assets.html" %}
 
@@ -70,7 +75,7 @@
                   {% endfor %}
 
                   <div class="type-label">
-                    Analog {{ inline_admin_form.form.instance.channel_number }}{% if inline_admin_form.form.pickable %}{% include "admin/planner/_processor_input_link.html" with linked=inline_admin_form.form.linked kind="galaxyinput" input_id=inline_admin_form.form.instance.pk can_edit=inline_admin_formset.formset.can_edit %}{% endif %}
+                    Analog {{ inline_admin_form.form.instance.channel_number }}{% if inline_admin_form.form.pickable %}{% include "admin/planner/_processor_input_link.html" with mismatch=inline_admin_form.form.mismatch linked=inline_admin_form.form.linked kind="galaxyinput" input_id=inline_admin_form.form.instance.pk can_edit=inline_admin_formset.formset.can_edit %}{% endif %}
                   </div>
 
                   <div class="label-field">
@@ -96,7 +101,7 @@
                   {% endfor %}
 
                   <div class="type-label">
-                    AES {{ inline_admin_form.form.instance.channel_number }}{% if inline_admin_form.form.pickable %}{% include "admin/planner/_processor_input_link.html" with linked=inline_admin_form.form.linked kind="galaxyinput" input_id=inline_admin_form.form.instance.pk can_edit=inline_admin_formset.formset.can_edit %}{% endif %}
+                    AES {{ inline_admin_form.form.instance.channel_number }}{% if inline_admin_form.form.pickable %}{% include "admin/planner/_processor_input_link.html" with mismatch=inline_admin_form.form.mismatch linked=inline_admin_form.form.linked kind="galaxyinput" input_id=inline_admin_form.form.instance.pk can_edit=inline_admin_formset.formset.can_edit %}{% endif %}
                   </div>
 
                   <div class="label-field">

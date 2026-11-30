@@ -38,6 +38,7 @@ class Source:
     ip: str = ''
     duplicate: bool = False
     network: str = ''   # comm pickers: its Dante network, when not the picking device's
+    port_type: str = '' # 'analog' / 'aes' / 'avb'; '' = no type set (or none to set)
 
     @property
     def key(self):
@@ -87,6 +88,27 @@ def listing(sources, field, max_length):
             seen.add(s.text)
             out.append(s)
     return out
+
+
+MATCHING, UNTYPED, MISMATCHED = 0, 1, 2
+
+
+def tier(port_type, slot):
+    """How a port of ``port_type`` suits an input of type ``slot`` (issue
+    #240): its own type first, a port with no type set second, any other
+    type last. A port with no type suits every input."""
+    if not port_type or not slot:
+        return UNTYPED
+    return MATCHING if port_type == slot else MISMATCHED
+
+
+def offered(sources, slot):
+    """What an input of type ``slot`` lists: the ports of its own type, then
+    those with no type set, each in list order. A port of another type is
+    left out of the list -- and of nothing else: its entry still links when
+    typed, so a link made before the port was typed survives a re-save."""
+    ranked = sorted(sources, key=lambda s: tier(s.port_type, slot))   # stable
+    return [s for s in ranked if tier(s.port_type, slot) != MISMATCHED]
 
 
 def duplicate_warnings(sources):

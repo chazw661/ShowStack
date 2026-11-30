@@ -552,6 +552,16 @@ def _section_devices(project, styles, Device):
         story.append(PageBreak())
         return story
 
+    # Issue #240: a link on a port whose type is set and is not what the link
+    # carries, as the Wiring Diagram's Warnings list it (worked out now from
+    # the port types; nothing stored).
+    from planner.connections import endpoints as ep
+    from planner.connections.graph import PORT_TYPE_NAMES, project_graph
+    type_warnings = {}
+    for w in project_graph(project)['warnings']:
+        if w['kind'] == 'port_type':
+            type_warnings.setdefault(w['node'], []).append(w)
+
     for device in devices:
         header_blocks = [Paragraph(f"Device: {device.name}", styles['sub'])]
         if device.location:
@@ -588,6 +598,17 @@ def _section_devices(project, styles, Device):
             headers = ['Output #', 'Signal Name']
             widths = [w * inch for w in (0.9, 6.2)]
             story += _emit_subtable(header_blocks, "Outputs", headers, rows, widths, styles)
+            header_blocks = []
+            emitted = True
+
+        rows = [[w['port'], w['name'], PORT_TYPE_NAMES[w['port_type']],
+                 PORT_TYPE_NAMES[w['transport']], w['far']]
+                for w in type_warnings.get(ep.node_id(ep.DEVICE, device.pk), [])]
+        if rows:
+            headers = ['Port', 'Signal Name', 'Port type', 'Linked as', 'Linked to']
+            widths = [w * inch for w in (0.8, 2.0, 0.9, 0.9, 2.5)]
+            story += _emit_subtable(header_blocks, "Port type warnings: the port's type does "
+                                    "not match the link", headers, rows, widths, styles)
             header_blocks = []
             emitted = True
 

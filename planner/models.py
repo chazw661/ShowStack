@@ -233,6 +233,7 @@ class Project(models.Model):
                         signal_name=device_input.signal_name,
                         console_input=channel_map.get(device_input.console_input_id),
                         console_input_b=channel_map.get(device_input.console_input_b_id),
+                        port_type=device_input.port_type,
                     )
                 
                 # Duplicate Device Outputs
@@ -240,7 +241,8 @@ class Project(models.Model):
                     port_map[('deviceoutput', device_output.pk)] = DeviceOutput.objects.create(
                     device=new_device,
                     output_number=device_output.output_number,
-                    signal_name=device_output.signal_name
+                    signal_name=device_output.signal_name,
+                    port_type=device_output.port_type,
                 )
             
             # 4. Duplicate Amplifiers
@@ -1922,6 +1924,28 @@ def _summarise_skipped_slots(skipped):
 
 from django.db import models
 
+# What an I/O device's jack is (issue #240). The values are
+# ``Connection.transport`` values, so a port and the link on it compare
+# directly. Dante is how a device reaches the console, never a jack. A port
+# with no type set stores NULL -- never '' (``port_type_constraint``).
+PORT_ANALOG, PORT_AES, PORT_AVB = ('analog', 'Analog'), ('aes', 'AES'), ('avb', 'AVB')
+PORT_TYPES = [PORT_ANALOG, PORT_AES, PORT_AVB]
+PORT_TYPE_VALUES = [value for value, _ in PORT_TYPES]
+PORT_TYPE_NAMES = dict(PORT_TYPES)
+
+
+def port_type_field():
+    return models.CharField(
+        max_length=10, null=True, blank=True, choices=PORT_TYPES, verbose_name='Port type',
+        help_text='Analog, AES or AVB. Not set: offered to every input.')
+
+
+def port_type_constraint(model_name):
+    return CheckConstraint(
+        condition=Q(port_type__isnull=True) | Q(port_type__in=PORT_TYPE_VALUES),
+        name=f'{model_name}_port_type_valid')
+
+
 class Device(models.Model):
     project = models.ForeignKey('Project', on_delete=models.CASCADE)
     location = models.ForeignKey('Location', on_delete=models.SET_NULL, null=True, blank=True, related_name='devices')
@@ -2005,6 +2029,7 @@ class DeviceInput(models.Model):
         related_name='device_inputs_b',
         verbose_name='Console input (B)',
     )
+    port_type = port_type_field()
     # Comms patch links ending at / starting from this port; deleting the
     # port deletes them.
     connections_in = GenericRelation('Connection', content_type_field='to_ct',
@@ -2032,6 +2057,7 @@ class DeviceInput(models.Model):
     class Meta:
         verbose_name = "I/O Device Input"
         verbose_name_plural = "I/O Device Inputs"
+        constraints = [port_type_constraint('deviceinput')]
     
 class DeviceOutput(models.Model):
     device = models.ForeignKey(Device, related_name="outputs", on_delete=models.CASCADE)
@@ -2047,6 +2073,7 @@ class DeviceOutput(models.Model):
     )
     object_id = models.PositiveIntegerField(null=True, blank=True)
     console_output = GenericForeignKey('content_type', 'object_id')
+    port_type = port_type_field()
     # Amp inputs linked to this output; deleting it deletes the links.
     connections_out = GenericRelation('Connection', content_type_field='from_ct',
                                       object_id_field='from_id')
@@ -2079,6 +2106,7 @@ class DeviceOutput(models.Model):
     class Meta:
         verbose_name = "I/O Device Output"
         verbose_name_plural = "I/O Device Outputs"
+        constraints = [port_type_constraint('deviceoutput')]
 
 
 class CommPort(models.Model):
@@ -2996,8 +3024,8 @@ class Connection(models.Model):
     A Dante Out and a 4W send go to one place each. A comm device's ports
     are never an amp's or a processor's source.
     """
-    TRANSPORT_CHOICES = [('analog', 'Analog'), ('aes', 'AES'), ('dante', 'Dante'),
-                         ('avb', 'AVB'), ('madi', 'MADI'), ('speaker', 'Speaker')]
+    TRANSPORT_CHOICES = [PORT_ANALOG, PORT_AES, ('dante', 'Dante'),
+                         PORT_AVB, ('madi', 'MADI'), ('speaker', 'Speaker')]
     STATUS_CHOICES = [('confirmed', 'Confirmed')]
 
     # model -> (path to its project id, the field naming its port type or
