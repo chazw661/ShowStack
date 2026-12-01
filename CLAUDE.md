@@ -28,6 +28,8 @@ railway logs
 railway run python manage.py <command>   # run Django mgmt commands against prod
 ```
 
+**Claude Code never connects to production, read or write** (see the Prod rule under When in Doubt). The `railway` commands in this file are for Charlie to run.
+
 **Do not** run destructive SQL against Railway Postgres without confirming with Charlie first.
 
 ### Running tests
@@ -65,6 +67,8 @@ run. Tests must pass in both, so assert on the rows a test creates, never on
 whole-table counts.
 
 ### Running management commands against prod — without the database proxy
+
+*For Charlie to run. Claude Code writes these commands out and stops; it does not run them.*
 
 **Use this, not the proxy, for anything that only needs to run a management
 command.** It never exposes Postgres to the internet and puts no credentials on
@@ -112,6 +116,8 @@ is a dry-run without it). **Take a Railway Postgres backup first**, and run the
 dry-run and read it before you add `--apply`.
 
 ### Connecting to prod Postgres from your laptop
+
+*For Charlie to run, as above.*
 
 This is for a local `psql` session or a tool that must speak to Postgres from
 your machine. If you only need to run a management command, use `railway ssh`
@@ -326,6 +332,7 @@ Runs in the service's start command on every Railway deploy. If static files are
 
 ## When in Doubt
 
+- **Prod: Claude Code never connects to production (database, railway ssh/run/shell, tunnels), read or write. When a prod check is needed, write the commands for Charlie to run and stop.** This comes before every other rule here: the `railway` commands in this file are written for Charlie to run, and a request that seems to need prod (a backup, a count, a log) is answered with the commands, not by running them.
 - **Ask before running destructive operations against Railway Postgres.** Fake migrations, manual `ALTER TABLE`s, and data backfills need confirmation.
 - **Ask before touching factory pouchdb files** in `planner/data/comm_config/`. These are binary references; a wrong edit breaks `.cca` export for all users.
 - **Never commit** `.env`, Resend API keys, Railway tokens, or anything already listed in `.gitignore`.
