@@ -112,7 +112,7 @@ command reports the API error without falling back to a configuration apply.
 
 - `railway config plan` is safe and does not change Railway.
 - `railway config apply` previews changes and asks before applying unless you pass `--yes`.
-- Destructive changes in non-interactive or agent sessions require `railway config apply --confirm-destructive` after reviewing the plan.
+- Claude Code never runs `railway` commands, `railway config plan` and `railway config apply` included: both are Charlie's to run (see the Prod rule in `CLAUDE.md`). A destructive change in a non-interactive shell needs `railway config apply --confirm-destructive`, after he has read the plan.
 - CI should pin a plan (`railway config plan --out railway-plan.json`) and apply that file on merge (`railway config apply --plan railway-plan.json --yes --confirm-destructive`) so the reviewed change set is what lands. On GitHub Actions, use https://github.com/railwayapp/config.
 - Services already managed by `railway.json` must be migrated before `.railway/railway.ts` can manage them.
 - Keep one `.railway` file for the whole project. A named `export const partial` (or `PARTIAL` / `const Partial`) is a last resort for separate repos that cannot share that file. Do not add it unless omit=delete across repos is a blocker.
